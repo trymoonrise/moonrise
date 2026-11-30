@@ -90,8 +90,9 @@
     const session = await window.StudioAuth.getSession();
     const token = session?.access_token;
     if (!token) throw new Error("Not signed in");
+    const method = String(options?.method || "GET").toUpperCase();
     const res = await fetch(base + path, {
-      method: options?.method || "GET",
+      method,
       headers: {
         Accept: "application/json",
         Authorization: "Bearer " + token,
@@ -100,7 +101,15 @@
       body: options?.body,
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || "Could not load the calendar");
+    if (!res.ok) {
+      const fallback =
+        method === "DELETE"
+          ? "Could not remove that event"
+          : method === "PATCH" || method === "POST"
+            ? "Could not save that event"
+            : "Could not load the calendar";
+      throw new Error(data.error || fallback);
+    }
     return data;
   }
 

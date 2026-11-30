@@ -199,6 +199,7 @@
     { "source": "/calendar/connection", "destination": "/api" },
     { "source": "/calendar/event", "destination": "/api" },
     { "source": "/calendar/bookings", "destination": "/api" },
+    { "source": "/calendar/bookings/:id", "destination": "/api" },
     { "source": "/public-booking", "destination": "/api" },
     { "source": "/donate/config", "destination": "/api" },
     { "source": "/donate-checkout", "destination": "/api" },

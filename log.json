@@ -3,6 +3,25 @@
   "product": "Moonrise",
   "updates": [
     {
+      "version": "3.2.1",
+      "date": "2026-11-29",
+      "title": "Calendar remove and edit reach the API again",
+      "sections": [
+        {
+          "heading": "Studio",
+          "fixes": [
+            "Removing or editing a Cal.com meeting hits the API instead of a static 404, so Remove works again."
+          ]
+        },
+        {
+          "heading": "Worker",
+          "fixes": [
+            "Vercel rewrites /calendar/bookings/:id to the Studio API for DELETE and PATCH."
+          ]
+        }
+      ]
+    },
+    {
       "version": "3.2.0",
       "date": "2026-11-29",
       "title": "Settings skeletons clear after mobile channel hops",
