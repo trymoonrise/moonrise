@@ -249,9 +249,18 @@ function mountChannelSkeleton(until) {
     if (el) el.remove();
   };
 
+  // Leave-skeleton + bfcache can restore a page with the overlay still mounted.
+  if (!window.__msChannelSkelPageshow) {
+    window.__msChannelSkelPageshow = 1;
+    window.addEventListener("pageshow", function (event) {
+      if (!event.persisted) return;
+      if (typeof window.__msClearChannelSkeleton === "function") window.__msClearChannelSkeleton();
+    });
+  }
+
   function pageHasOwnSkeleton() {
     return !!document.querySelector(
-      ".is-skel-loading, .ms-skel-block:not([hidden]), [data-ms-skel]:not([hidden])"
+      ".is-skel-loading, .is-skel, .ms-skel-block:not([hidden]), [data-ms-skel]:not([hidden]), .ms-skel"
     );
   }
 

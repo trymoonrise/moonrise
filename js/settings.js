@@ -157,6 +157,23 @@
     el.removeAttribute("aria-hidden");
   }
 
+  function clearSettingsSkeletons() {
+    clearProfileSkeleton();
+    clearValueSkeleton(notifSummary);
+    clearValueSkeleton(document.getElementById("set-cal-summary"));
+  }
+
+  async function resolveUser() {
+    let user = await window.StudioAuth.getUser().catch(() => null);
+    if (user) return user;
+    // Channel hops and prerender can fire auth-ready before the session hydrates.
+    await new Promise((r) => setTimeout(r, 200));
+    user = await window.StudioAuth.getUser().catch(() => null);
+    if (user || document.prerendering) return user;
+    await new Promise((r) => setTimeout(r, 400));
+    return window.StudioAuth.getUser().catch(() => null);
+  }
+
   function syncThemeSwatchPreview() {
     const preview = document.getElementById("set-theme-swatch-preview");
     if (!preview) return;
@@ -350,10 +367,13 @@
   }
 
   async function load() {
-    const user = await window.StudioAuth.getUser();
+    const user = await resolveUser();
     if (!user) {
+      // Keep placeholders during prerender; activation retries with a real session.
+      if (document.prerendering) return false;
+      clearSettingsSkeletons();
       setError("Sign in to manage settings.");
-      return;
+      return false;
     }
 
     await window.StudioAuth.ensureProfile?.(user);
@@ -385,6 +405,7 @@
     clearProfileSkeleton();
     syncThemeSwatchPreview();
     syncNotificationToggle(profile);
+    return true;
   }
 
   function setNotifError(msg) {
@@ -1048,7 +1069,12 @@
         if (summary && !summary.textContent) summary.textContent = "Not connected";
         setCalError(calErr.message || "Could not load Calendar");
       });
-      await load();
+      const loaded = await load();
+      if (!loaded) {
+        // Prerender often has no session yet; allow a fresh start on activation.
+        if (document.prerendering) started = false;
+        return;
+      }
       await Promise.all([refreshPasskeys(), calendarReady]);
       if (flag) {
         const toggle = document.getElementById("set-cal-toggle");
@@ -1065,12 +1091,32 @@
       }
     } catch (e) {
       console.warn(e);
-      clearProfileSkeleton();
-      clearValueSkeleton(document.getElementById("set-notif-summary"));
-      clearValueSkeleton(document.getElementById("set-cal-summary"));
+      clearSettingsSkeletons();
       setError(friendlyMessage(e, "Could not load settings"));
     }
   }
 
-  window.StudioBoot?.whenAuthReady?.(start) ?? start();
+  function bootSettings() {
+    void start();
+  }
+
+  window.StudioBoot?.whenAuthReady?.(bootSettings) ?? bootSettings();
+
+  if (document.prerendering) {
+    document.addEventListener(
+      "prerenderingchange",
+      () => {
+        if (document.prerendering) return;
+        started = false;
+        bootSettings();
+      },
+      { once: true }
+    );
+  }
+
+  window.addEventListener("pageshow", (event) => {
+    if (!event.persisted) return;
+    started = false;
+    bootSettings();
+  });
 })();

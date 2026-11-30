@@ -3,6 +3,28 @@
   "repo": "trymoonrise/moonrise",
   "updates": [
     {
+      "version": "3.2.0",
+      "date": "2026-11-29",
+      "title": "Settings skeletons clear after mobile channel hops",
+      "tag": "v3.2.0",
+      "url": "https://github.com/trymoonrise/moonrise/releases/tag/v3.2.0",
+      "sections": [
+        {
+          "heading": "Studio",
+          "fixes": [
+            "Settings placeholders clear after a mobile tab hop or prerender instead of staying on screen.",
+            "Services status clears its row skeleton even if the panel is closing when the report arrives."
+          ]
+        },
+        {
+          "heading": "Website",
+          "fixes": [
+            "Channel hop skeleton hands off to page placeholders on Settings and clears if a cached page restores with the overlay still up."
+          ]
+        }
+      ]
+    },
+    {
       "version": "3.1.9",
       "date": "2026-11-11",
       "title": "Client discovery packaging and UI Library media",

@@ -777,11 +777,23 @@
       lastReport = data;
       loadedOnce = true;
       const statusPanel = document.getElementById("set-status-panel");
-      // Skip DOM rewrites while Services is collapsing, that caused a close glitch.
-      if (statusPanel?.classList.contains("is-closing")) return;
+      // Skip list rewrites while Services is collapsing, that caused a close glitch.
+      // Still clear the row skeleton so it never sticks after a successful fetch.
+      if (statusPanel?.classList.contains("is-closing")) {
+        if (overall) {
+          overall.classList.remove("ms-skel", "ms-skel-line", "ms-skel-line--sm");
+          overall.removeAttribute("aria-hidden");
+          overall.textContent = overallLabel(data?.overall || "down");
+          overall.dataset.state = data?.overall || "down";
+        }
+        setOverallWave(data?.overall || "down");
+        return;
+      }
       renderList(data);
     } catch (err) {
       const errMsg = String(err?.message || err || "Could not load status");
+      // Prerender often has no session yet; keep the placeholder and retry on activate.
+      if (document.prerendering && /sign in/i.test(errMsg)) return;
       setError(errMsg);
       if (overall) {
         overall.classList.remove("ms-skel", "ms-skel-line", "ms-skel-line--sm");
@@ -835,6 +847,16 @@
     const prefetch = () => void loadStatus();
     if (document.body?.dataset?.msAuthFired === "1") prefetch();
     else document.addEventListener("ms:auth-ready", prefetch, { once: true });
+
+    if (document.prerendering) {
+      document.addEventListener(
+        "prerenderingchange",
+        () => {
+          if (!document.prerendering) void loadStatus();
+        },
+        { once: true }
+      );
+    }
 
     // Refresh whenever the Services panel opens.
     toggle.addEventListener("click", () => {
