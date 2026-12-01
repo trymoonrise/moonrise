@@ -238,7 +238,7 @@ html[data-ms-mode=dark] #ms-boot .ms-boot-bar{background:rgba(245,245,245,.14)}
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="stylesheet" href="css/fonts.css?v=20261111-selfhost">
   <link rel="stylesheet" href="css/generation-announce.css?v=20261110-durable">
-  <link rel="stylesheet" href="css/studio.css?v=20261129-min-prog">
+  <link rel="stylesheet" href="css/studio.css?v=20261201-discovery">
   <link rel="stylesheet" href="css/studio-motion.css?v=20260924-static-nav">
 <link rel="stylesheet" href="css/studio-ui.css?v=20261108-dark">
 <link rel="stylesheet" href="css/studio-mono.css?v=20261108-dark">
@@ -436,6 +436,38 @@ html[data-ms-mode=dark] #ms-boot .ms-boot-bar{background:rgba(245,245,245,.14)}
                   <button type="button" class="ms-btn ms-btn-secondary" id="lb-contact-form-test" hidden>Send test email</button>
                 </div>
                 <p class="ms-muted ms-lb-widget-hint" id="lb-contact-form-hint"></p>
+                </div>
+              </div>
+            </div>
+
+            <div class="ms-lb-widget" id="lb-discovery-widget">
+              <div class="ms-lb-widget-head">
+                <div class="ms-lb-widget-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/><path d="M8 11h6M11 8v6"/></svg>
+                </div>
+                <div class="ms-lb-widget-copy">
+                  <h3>Discovery</h3>
+                  <p class="ms-muted" id="lb-discovery-summary">SEO, GEO, and AI exposure</p>
+                </div>
+                <button type="button" class="ms-lb-widget-disclose" aria-expanded="false" aria-controls="lb-discovery-body" aria-label="Show Discovery details">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
+                <label class="ms-lb-widget-toggle" title="Enable internet discovery">
+                  <input type="checkbox" id="lb-discovery-enabled" aria-label="Enable internet discovery" checked>
+                  <span class="ms-lb-widget-toggle-track" aria-hidden="true"></span>
+                </label>
+              </div>
+              <div class="ms-lb-widget-body" id="lb-discovery-body" aria-hidden="true">
+                <div class="ms-lb-widget-body-inner">
+                  <p class="ms-muted ms-lb-widget-hint" id="lb-discovery-hint">
+                    When on, the live site can market itself with SEO, GEO, social cards, sitemap, robots, and AI facts (<code>llms.txt</code>). When off, publish blocks indexing and removes those files.
+                  </p>
+                  <div class="ms-lb-domain-actions">
+                    <button type="button" class="ms-btn ms-lb-widget-save" id="lb-discovery-save">Save &amp; apply</button>
+                    <button type="button" class="ms-btn ms-btn-secondary" id="lb-discovery-scan">Scan live site</button>
+                  </div>
+                  <p class="ms-muted ms-lb-widget-hint" id="lb-discovery-feedback"></p>
+                  <ul class="ms-lb-discovery-scan" id="lb-discovery-scan-results" hidden></ul>
                 </div>
               </div>
             </div>
@@ -1016,6 +1048,6 @@ html[data-ms-mode=dark] #ms-boot .ms-boot-bar{background:rgba(245,245,245,.14)}
   <script defer src="js/generation-lock.js?v=20260721-one-gen"></script>
   <script defer src="js/site-features.js?v=20260930-seed"></script>
   <script defer src="js/preview-thumb.js?v=20260924-console"></script>
-  <script defer src="js/builder.js?v=20261129-min-prog"></script>
+  <script defer src="js/builder.js?v=20261201-discovery"></script>
 </body>
 </html>

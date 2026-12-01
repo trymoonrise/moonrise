@@ -2741,6 +2741,12 @@ const publishLimiter = rateLimit({
   name: "publish",
   keyFn: (req) => "pub:" + (req.user?.id || clientIp(req)),
 });
+const discoveryScanLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 20,
+  name: "discovery-scan",
+  keyFn: (req) => "dscan:" + (req.user?.id || clientIp(req)),
+});
 const mapsLimiter = rateLimit({
   windowMs: 10 * 60 * 1000,
   max: 40,
@@ -7634,6 +7640,249 @@ async function handleUnpublishProject(req, res) {
   const result = await unpublishProjectFromVercel(supabase, project);
   res.json(result);
 }
+
+async function fetchPublicText(url, { maxBytes = 400000 } = {}) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch (_) {
+    return { ok: false, status: 0, text: "", error: "invalid_url" };
+  }
+  if (parsed.protocol !== "https:" || !(await hostIsPublic(parsed.hostname))) {
+    return { ok: false, status: 0, text: "", error: "blocked_host" };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(parsed.href, {
+      method: "GET",
+      redirect: "follow",
+      signal: controller.signal,
+      headers: {
+        Accept: "text/html,text/plain,application/xml,*/*",
+        "User-Agent": "MoonriseDiscoveryScan/1.0",
+      },
+    });
+    const status = Number(res.status) || 0;
+    const buf = Buffer.from(await res.arrayBuffer());
+    const text = buf.slice(0, maxBytes).toString("utf8");
+    return {
+      ok: status >= 200 && status < 400,
+      status,
+      text,
+      finalUrl: String(res.url || parsed.href),
+    };
+  } catch (e) {
+    return { ok: false, status: 0, text: "", error: e?.name === "AbortError" ? "timeout" : "fetch_failed" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function pickMetaContent(html, key, attr = "name") {
+  const escapedKey = String(key || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const tag = String(html || "").match(
+    new RegExp("<meta\\b[^>]*" + attr + "=[\"']" + escapedKey + "[\"'][^>]*>", "i")
+  );
+  if (!tag) {
+    const alt = String(html || "").match(
+      new RegExp(
+        "<meta\\b[^>]*content=[\"']([^\"']*)[\"'][^>]*" + attr + "=[\"']" + escapedKey + "[\"'][^>]*>",
+        "i"
+      )
+    );
+    return alt ? String(alt[1] || "").trim() : "";
+  }
+  const content = tag[0].match(/\bcontent=["']([^"']*)["']/i);
+  return content ? content[1].trim() : "";
+}
+
+function buildDiscoveryScanReport({ url, page, robots, sitemap, llms }) {
+  const html = String(page?.text || "");
+  const robotsTxt = String(robots?.text || "");
+  const sitemapXml = String(sitemap?.text || "");
+  const llmsTxt = String(llms?.text || "");
+  const robotsMeta = pickMetaContent(html, "robots");
+  const description = pickMetaContent(html, "description");
+  const ogTitle = pickMetaContent(html, "og:title", "property");
+  const twitterCard = pickMetaContent(html, "twitter:card");
+  const geoPlace = pickMetaContent(html, "geo.placename");
+  const hasJsonLd = /application\/ld\+json/i.test(html);
+  const hasLocalBusiness = /LocalBusiness|ProfessionalService|HomeAndConstructionBusiness|Store/i.test(html);
+  const hasCanonical = /<link\b[^>]*rel=["']canonical["']/i.test(html);
+  const robotsDisallowsAll =
+    !!robots?.ok && /User-agent:\s*\*[\s\S]*?Disallow:\s*\//i.test(robotsTxt);
+  const robotsAllows =
+    !!robots?.ok &&
+    /User-agent:\s*\*/i.test(robotsTxt) &&
+    /Allow:\s*\//i.test(robotsTxt) &&
+    !robotsDisallowsAll;
+  const indexable = !/noindex/i.test(robotsMeta || "") && !robotsDisallowsAll;
+
+  const checks = [
+    {
+      id: "reachable",
+      label: "Site reachable",
+      pass: !!page?.ok,
+      detail: page?.ok
+        ? "HTTP " + page.status
+        : page?.error === "timeout"
+          ? "Timed out"
+          : page?.status
+            ? "HTTP " + page.status
+            : "Could not reach the live URL",
+    },
+    {
+      id: "indexable",
+      label: "Search engines may index",
+      pass: !!page?.ok && indexable,
+      detail: !page?.ok
+        ? "Page not reachable"
+        : robotsDisallowsAll
+          ? "robots.txt disallows all crawlers"
+          : /noindex/i.test(robotsMeta || "")
+            ? "Page meta robots is noindex"
+            : "index, follow signals look open",
+    },
+    {
+      id: "description",
+      label: "Meta description",
+      pass: !!page?.ok && description.length >= 20,
+      detail: description ? description.slice(0, 120) : "Missing meta description",
+    },
+    {
+      id: "open_graph",
+      label: "Open Graph / social cards",
+      pass: !!page?.ok && (!!ogTitle || /property=["']og:title["']/i.test(html)),
+      detail: ogTitle
+        ? ogTitle.slice(0, 80)
+        : /property=["']og:title["']/i.test(html)
+          ? "og:title present"
+          : "Missing Open Graph title",
+    },
+    {
+      id: "twitter",
+      label: "Twitter card",
+      pass: !!page?.ok && !!twitterCard,
+      detail: twitterCard || "Missing twitter:card",
+    },
+    {
+      id: "geo",
+      label: "GEO / local signals",
+      pass: !!page?.ok && (!!geoPlace || hasLocalBusiness),
+      detail: geoPlace
+        ? "geo.placename: " + geoPlace
+        : hasLocalBusiness
+          ? "LocalBusiness JSON-LD present"
+          : "Missing geo meta and LocalBusiness schema",
+    },
+    {
+      id: "json_ld",
+      label: "Structured data (JSON-LD)",
+      pass: !!page?.ok && hasJsonLd,
+      detail: hasJsonLd ? "JSON-LD found" : "Missing application/ld+json",
+    },
+    {
+      id: "canonical",
+      label: "Canonical URL",
+      pass: !!page?.ok && hasCanonical,
+      detail: hasCanonical ? "Canonical link present" : "Missing canonical link",
+    },
+    {
+      id: "robots_txt",
+      label: "robots.txt",
+      pass: !!robots?.ok && (robotsAllows || robotsDisallowsAll),
+      detail: !robots?.ok
+        ? "robots.txt missing or unreachable"
+        : robotsDisallowsAll
+          ? "Present (Disallow: /)"
+          : robotsAllows
+            ? "Present and allows crawling"
+            : "Present but unclear Allow rules",
+    },
+    {
+      id: "sitemap",
+      label: "sitemap.xml",
+      pass: !!sitemap?.ok && /<urlset|<sitemapindex/i.test(sitemapXml),
+      detail:
+        sitemap?.ok && /<urlset|<sitemapindex/i.test(sitemapXml)
+          ? "Sitemap found"
+          : "sitemap.xml missing",
+    },
+    {
+      id: "llms",
+      label: "llms.txt (AI / answer engines)",
+      pass: !!llms?.ok && llmsTxt.trim().length > 20,
+      detail:
+        llms?.ok && llmsTxt.trim().length > 20 ? "AI facts file present" : "llms.txt missing",
+    },
+  ];
+
+  const exposureIds = new Set([
+    "reachable",
+    "indexable",
+    "description",
+    "open_graph",
+    "geo",
+    "json_ld",
+    "robots_txt",
+    "sitemap",
+    "llms",
+  ]);
+  const exposureChecks = checks.filter((c) => exposureIds.has(c.id));
+  const passed = exposureChecks.filter((c) => c.pass).length;
+  return {
+    url,
+    ok: !!page?.ok && passed >= 6,
+    passed,
+    total: exposureChecks.length,
+    checks,
+  };
+}
+
+app.post("/discovery-scan", requireUser, discoveryScanLimiter, async (req, res) => {
+  try {
+    const projectId = String(req.body?.projectId || "").trim();
+    if (!projectId) return res.status(400).json({ error: "projectId required" });
+
+    const supabase = db();
+    const { data: project, error } = await supabase
+      .from("projects")
+      .select("id,user_id,vercel_url,business_context,status")
+      .eq("id", projectId)
+      .eq("user_id", req.user.id)
+      .maybeSingle();
+    if (error) throw error;
+    if (!project) return res.status(404).json({ error: "Project not found" });
+
+    const url = publicProjectUrl(project);
+    if (!url) {
+      return res.json({
+        url: "",
+        ok: false,
+        passed: 0,
+        total: 0,
+        checks: [],
+        error: "Publish the site first so there is a live URL to scan.",
+      });
+    }
+
+    const origin = url.replace(/\/$/, "");
+    const [page, robots, sitemap, llms] = await Promise.all([
+      fetchPublicText(origin + "/"),
+      fetchPublicText(origin + "/robots.txt", { maxBytes: 20000 }),
+      fetchPublicText(origin + "/sitemap.xml", { maxBytes: 100000 }),
+      fetchPublicText(origin + "/llms.txt", { maxBytes: 50000 }),
+    ]);
+
+    const report = buildDiscoveryScanReport({ url: origin + "/", page, robots, sitemap, llms });
+    res.setHeader("Cache-Control", "no-store");
+    res.json(report);
+  } catch (e) {
+    console.error(e);
+    respondApiError(res, e, "Discovery scan failed");
+  }
+});
 
 app.post("/publish", requireUser, publishLimiter, async (req, res) => {
   try {

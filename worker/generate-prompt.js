@@ -1172,6 +1172,23 @@ function buildDiscoveryTitle(ctx, html) {
   return parts.filter(Boolean).join(" · ").slice(0, 70);
 }
 
+function discoveryEnabledFromCtx(ctx) {
+  if (!ctx || typeof ctx !== "object") return true;
+  if (typeof ctx.discoveryEnabled === "boolean") return ctx.discoveryEnabled;
+  const discovery = ctx.discovery;
+  if (discovery && typeof discovery === "object" && typeof discovery.enabled === "boolean") {
+    return discovery.enabled;
+  }
+  const nested = ctx.business_context;
+  if (nested && typeof nested === "object") {
+    if (typeof nested.discoveryEnabled === "boolean") return nested.discoveryEnabled;
+    if (nested.discovery && typeof nested.discovery === "object" && typeof nested.discovery.enabled === "boolean") {
+      return nested.discovery.enabled;
+    }
+  }
+  return true;
+}
+
 /**
  * Guarantee SEO / GEO / AEO / LLMO / social discovery tags on generated client sites.
  * Never invent reviews, ratings, or social profiles.
@@ -1179,6 +1196,30 @@ function buildDiscoveryTitle(ctx, html) {
 function ensureDiscoveryOptimizationHtml(html, ctx = {}) {
   let out = String(html || "");
   if (!/<html[\s>]/i.test(out)) return out;
+  if (!discoveryEnabledFromCtx(ctx)) {
+    out = out.replace(
+      /<!--\s*moonrise-discoverability\s*-->[\s\S]*?<!--\s*\/moonrise-discoverability\s*-->/gi,
+      ""
+    );
+    out = out.replace(
+      /<script[^>]*id=["'](?:ms-discover-(?:business|faq|graph)|mr-discovery-jsonld)["'][^>]*>[\s\S]*?<\/script>/gi,
+      ""
+    );
+    out = out.replace(/<script[^>]*type=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/gi, "");
+    out = out.replace(/<meta\b[^>]*name=["']robots["'][^>]*>/gi, "");
+    out = out.replace(
+      /<meta\b[^>]*(?:property|name)=["'](?:og:[^"']+|twitter:[^"']+|geo\.(?:placename|region)|description)["'][^>]*>/gi,
+      ""
+    );
+    out = out.replace(/<link\b[^>]*rel=["']canonical["'][^>]*>/gi, "");
+    if (/<head[\s>]/i.test(out)) {
+      out = out.replace(
+        /<head([^>]*)>/i,
+        '<head$1>\n<meta name="robots" content="noindex, nofollow">'
+      );
+    }
+    return out;
+  }
   if (!/<head[\s>]/i.test(out)) {
     out = out.replace(/<html([^>]*)>/i, `<html$1><head><meta charset="UTF-8"></head>`);
   }

@@ -12537,6 +12537,57 @@ body.ms-lb-onboarding .ms-lb-mode {
   color: #15803d;
 }
 
+.ms-lb-discovery-scan {
+  list-style: none;
+  margin: 0.55rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.ms-lb-discovery-scan[hidden] {
+  display: none;
+}
+
+.ms-lb-discovery-scan-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  font-size: 0.72rem;
+  line-height: 1.35;
+}
+
+.ms-lb-discovery-scan-mark {
+  flex: 0 0 auto;
+  width: 1rem;
+  text-align: center;
+  font-weight: 700;
+  margin-top: 0.05rem;
+}
+
+.ms-lb-discovery-scan-item.is-pass .ms-lb-discovery-scan-mark {
+  color: #15803d;
+}
+
+.ms-lb-discovery-scan-item.is-fail .ms-lb-discovery-scan-mark {
+  color: #b91c1c;
+}
+
+.ms-lb-discovery-scan-copy {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.ms-lb-discovery-scan-copy strong {
+  font-weight: 600;
+  color: inherit;
+}
+
+.ms-lb-discovery-scan-copy .ms-muted {
+  font-size: 0.68rem;
+}
+
 .ms-lb-logo-preview-row {
   display: flex;
   align-items: flex-start;

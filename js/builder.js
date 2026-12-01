@@ -8225,24 +8225,30 @@
   function publishSettingsFingerprint() {
     const cfg = readContactFormConfig();
     const domain = readCustomDomainConfig();
-    return publishContentHash(
-      JSON.stringify({
-        contactForm: {
-          enabled: cfg.enabled,
-          mode: cfg.mode,
-          notificationEmail: cfg.notificationEmail,
-          endpointUrl: cfg.endpointUrl,
-          endpointType: cfg.endpointType,
-        },
-        customDomain: {
-          hostname: String(domain.hostname || domain.domain || "").trim(),
-          status: String(domain.status || "").trim(),
-        },
-        siteFeatures: window.MoonriseSiteFeatures
-          ? window.MoonriseSiteFeatures.readConfig(state.project?.business_context)
-          : {},
-      })
-    );
+    const discovery = readDiscoveryConfig();
+    const ctx = state.project?.business_context || {};
+    const payload = {
+      contactForm: {
+        enabled: cfg.enabled,
+        mode: cfg.mode,
+        notificationEmail: cfg.notificationEmail,
+        endpointUrl: cfg.endpointUrl,
+        endpointType: cfg.endpointType,
+      },
+      customDomain: {
+        hostname: String(domain.hostname || domain.domain || "").trim(),
+        status: String(domain.status || "").trim(),
+      },
+      siteFeatures: window.MoonriseSiteFeatures
+        ? window.MoonriseSiteFeatures.readConfig(state.project?.business_context)
+        : {},
+    };
+    // Only fingerprint Discovery after it has been saved once, so existing live
+    // sites are not marked dirty by the new default-on field.
+    if (ctx.discovery && typeof ctx.discovery === "object") {
+      payload.discovery = { enabled: discovery.enabled };
+    }
+    return publishContentHash(JSON.stringify(payload));
   }
 
   function hasUnpublishedChanges() {
@@ -8529,6 +8535,7 @@
       publishBtn.disabled = !canPublishSite() || (!!liveSiteUrl() && !hasUnpublishedChanges());
     }
     syncContactFormWidgetUi();
+    syncDiscoveryWidgetUi();
     syncLogoWidgetUi();
     syncSiteFeatureWidgets();
     syncWatermarkWidgetUi();
@@ -9589,6 +9596,211 @@
     });
   }
 
+  function readDiscoveryConfig() {
+    const ctx = state.project?.business_context || {};
+    const raw = ctx.discovery && typeof ctx.discovery === "object" ? ctx.discovery : {};
+    return {
+      enabled: raw.enabled !== false,
+    };
+  }
+
+  function setDiscoveryFeedback(msg, kind) {
+    const hint = document.getElementById("lb-discovery-feedback");
+    if (!hint) return;
+    hint.textContent = msg || "";
+    hint.classList.toggle("is-error", kind === "error");
+    hint.classList.toggle("is-ok", kind === "ok");
+  }
+
+  function setDiscoveryExpanded(expanded, { animate = true } = {}) {
+    setLbWidgetExpanded(
+      document.getElementById("lb-discovery-widget"),
+      document.getElementById("lb-discovery-body"),
+      document.getElementById("lb-discovery-enabled"),
+      expanded,
+      { animate }
+    );
+  }
+
+  function syncDiscoveryWidgetUi() {
+    const cfg = readDiscoveryConfig();
+    const summary = document.getElementById("lb-discovery-summary");
+    setDiscoveryExpanded(cfg.enabled, { animate: false });
+    if (summary) {
+      summary.textContent = cfg.enabled
+        ? "SEO, GEO, and AI exposure"
+        : "Hidden from search and AI";
+    }
+  }
+
+  function clearDiscoveryScanResults() {
+    const list = document.getElementById("lb-discovery-scan-results");
+    if (!list) return;
+    list.innerHTML = "";
+    list.hidden = true;
+  }
+
+  function renderDiscoveryScanResults(report) {
+    const list = document.getElementById("lb-discovery-scan-results");
+    if (!list) return;
+    const checks = Array.isArray(report?.checks) ? report.checks : [];
+    if (!checks.length) {
+      list.innerHTML = "";
+      list.hidden = true;
+      return;
+    }
+    list.hidden = false;
+    list.innerHTML = checks
+      .map((check) => {
+        const pass = !!check.pass;
+        const label = String(check.label || check.id || "Check").replace(/[<>&]/g, "");
+        const detail = String(check.detail || "").replace(/[<>&]/g, "").slice(0, 160);
+        return (
+          '<li class="ms-lb-discovery-scan-item' +
+          (pass ? " is-pass" : " is-fail") +
+          '"><span class="ms-lb-discovery-scan-mark" aria-hidden="true">' +
+          (pass ? "✓" : "×") +
+          '</span><span class="ms-lb-discovery-scan-copy"><strong>' +
+          label +
+          "</strong>" +
+          (detail ? '<span class="ms-muted">' + detail + "</span>" : "") +
+          "</span></li>"
+        );
+      })
+      .join("");
+  }
+
+  async function saveDiscoveryFromSettings() {
+    setDiscoveryFeedback("");
+    clearDiscoveryScanResults();
+    const saveBtn = document.getElementById("lb-discovery-save");
+    const enabled = !!document.getElementById("lb-discovery-enabled")?.checked;
+    const ctx = {
+      ...(state.project?.business_context || {}),
+      discovery: { enabled },
+    };
+
+    if (!state.projectId) {
+      state.project = { ...(state.project || {}), business_context: ctx };
+      syncDiscoveryWidgetUi();
+      setDiscoveryFeedback(
+        enabled
+          ? "Saved locally. Publish to expose the site on the internet."
+          : "Saved locally. Publish to keep the site hidden from search and AI."
+      );
+      return;
+    }
+
+    try {
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = "Saving...";
+      }
+      await persistProjectPatch({ business_context: ctx });
+      syncDiscoveryWidgetUi();
+      syncPublishLiveUi();
+      syncSiteSettingsUi();
+
+      const live = liveSiteUrl();
+      if (live) {
+        setDiscoveryFeedback("Applying on your live site...");
+        if (saveBtn) saveBtn.textContent = "Updating live site...";
+        await publish();
+        setDiscoveryFeedback(
+          enabled
+            ? "Live. The site can market itself with SEO, GEO, and AI exposure."
+            : "Live. Indexing and discovery files are blocked on the published site.",
+          "ok"
+        );
+        window.StudioToast?.success?.(enabled ? "Discovery is live" : "Discovery turned off");
+      } else {
+        setDiscoveryFeedback(
+          enabled
+            ? "Saved. Publish your site to expose it on the internet."
+            : "Saved. Publish to keep the site hidden from search and AI.",
+          "ok"
+        );
+        window.StudioToast?.success?.("Discovery settings saved");
+      }
+    } catch (e) {
+      setDiscoveryFeedback(e.message || "Could not save discovery settings", "error");
+    } finally {
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = "Save & apply";
+      }
+    }
+  }
+
+  async function runDiscoveryScan() {
+    const scanBtn = document.getElementById("lb-discovery-scan");
+    clearDiscoveryScanResults();
+    setDiscoveryFeedback("");
+    if (!state.projectId) {
+      setDiscoveryFeedback("Generate and publish a site first.", "error");
+      return;
+    }
+    if (!liveSiteUrl()) {
+      setDiscoveryFeedback("Publish the site first so there is a live URL to scan.", "error");
+      return;
+    }
+    try {
+      if (scanBtn) {
+        scanBtn.disabled = true;
+        scanBtn.textContent = "Scanning...";
+      }
+      setDiscoveryFeedback("Scanning the live site for SEO, GEO, and AI exposure...");
+      const data = await workerPost("/discovery-scan", { projectId: state.projectId });
+      if (data?.error && !(Array.isArray(data.checks) && data.checks.length)) {
+        setDiscoveryFeedback(data.error, "error");
+        return;
+      }
+      renderDiscoveryScanResults(data);
+      const passed = Number(data?.passed || 0);
+      const total = Number(data?.total || 0);
+      if (data?.ok) {
+        setDiscoveryFeedback(
+          "Scan complete: " + passed + "/" + total + " exposure checks passed on " + (data.url || "the live site") + ".",
+          "ok"
+        );
+      } else {
+        setDiscoveryFeedback(
+          "Scan complete: " +
+            passed +
+            "/" +
+            total +
+            " exposure checks passed. Turn Discovery on and Update if you want the site to market itself.",
+          passed > 0 ? undefined : "error"
+        );
+      }
+    } catch (e) {
+      setDiscoveryFeedback(e.message || "Could not scan the live site", "error");
+    } finally {
+      if (scanBtn) {
+        scanBtn.disabled = false;
+        scanBtn.textContent = "Scan live site";
+      }
+    }
+  }
+
+  function bindDiscoveryWidget() {
+    document.getElementById("lb-discovery-enabled")?.addEventListener("change", (e) => {
+      setDiscoveryExpanded(!!e.target.checked);
+      const summary = document.getElementById("lb-discovery-summary");
+      if (summary) {
+        summary.textContent = e.target.checked
+          ? "SEO, GEO, and AI exposure"
+          : "Hidden from search and AI";
+      }
+    });
+    document.getElementById("lb-discovery-save")?.addEventListener("click", () => {
+      void saveDiscoveryFromSettings();
+    });
+    document.getElementById("lb-discovery-scan")?.addEventListener("click", () => {
+      void runDiscoveryScan();
+    });
+  }
+
   function readLogoConfig() {
     const ctx = state.project?.business_context || {};
     const raw = ctx.logo && typeof ctx.logo === "object" ? ctx.logo : {};
@@ -10604,6 +10816,7 @@
       void saveContactFromSettings();
     });
     bindContactFormWidget();
+    bindDiscoveryWidget();
     bindLogoWidget();
     mountSiteFeatureWidgets();
     bindWatermarkWidget();

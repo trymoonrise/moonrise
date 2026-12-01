@@ -3,6 +3,25 @@
   "product": "Moonrise",
   "updates": [
     {
+      "version": "3.2.4",
+      "date": "2026-12-01",
+      "title": "Discovery widget for SEO, GEO, and AI exposure",
+      "sections": [
+        {
+          "heading": "Studio",
+          "added": [
+            "Editor Discovery widget toggles internet exposure for SEO, GEO, social cards, and AI facts, with a live scan of the published site."
+          ]
+        },
+        {
+          "heading": "Worker",
+          "added": [
+            "Publish honors discovery off with noindex and a disallowing robots.txt, and POST /discovery-scan checks live page, robots, sitemap, and llms.txt."
+          ]
+        }
+      ]
+    },
+    {
       "version": "3.2.3",
       "date": "2026-11-30",
       "title": "Private GitHub archives for every generated site",
