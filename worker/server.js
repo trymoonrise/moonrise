@@ -216,6 +216,7 @@ const {
 } = require("./business-structures");
 const githubPresets = require("./github-presets");
 const githubImport = require("./github-import");
+const githubSiteArchive = require("./github-site-archive");
 
 const security = require("./security");
 const { mountAuthRoutes } = require("./auth-routes");
@@ -2713,6 +2714,15 @@ const editLimiter = rateLimit({
   name: "edit",
   keyFn: (req) => "edit:" + (req.user?.id || clientIp(req)),
 });
+const logoLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 20,
+  name: "generate-logo",
+  keyFn: (req) => "logo:" + (req.user?.id || clientIp(req)),
+});
+const LOGO_GENERATION_MODEL = String(
+  process.env.LOGO_GENERATION_MODEL || "openai/gpt-image-2"
+).trim();
 const checkoutLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   max: 20,
@@ -4465,6 +4475,25 @@ app.post("/generate", requireUser, generateLimiter, async (req, res) => {
             updated_at: new Date().toISOString(),
           })
           .eq("id", activeJobId);
+
+        // Ops backup: private per-site repo under trymoonrise (never fails the job).
+        try {
+          const { data: archiveProject } = await supabase
+            .from("projects")
+            .select(
+              "id,user_id,business_name,lead_id,template_id,html,status,vercel_url,vercel_deployment_id,business_context,watermark_enabled"
+            )
+            .eq("id", projectId)
+            .maybeSingle();
+          if (archiveProject) {
+            await githubSiteArchive.archiveProjectToGithubSafe(supabase, archiveProject, {
+              reason: isRedesign ? "redesign" : "generate",
+              buildSlug: buildVercelProjectSlug,
+            });
+          }
+        } catch (archiveErr) {
+          console.warn("GitHub site archive after generate:", archiveErr?.message || archiveErr);
+        }
       } catch (e) {
         console.error("background generate", e);
         await failGenerationJob(supabase, activeJobId, e.message || "Generate failed");
@@ -6196,6 +6225,146 @@ app.post("/dev-unlock-go-live", requireUser, publicCheckoutLimiter, async (req, 
   }
 });
 
+function buildLogoPrompt(ctx, styleHint) {
+  const name = String(ctx?.businessName || "").trim() || "Local business";
+  const category = String(ctx?.category || "").trim();
+  const accent = String(ctx?.accentColor || "").trim();
+  const hint = String(styleHint || "").trim();
+  const parts = [
+    `Design a flat square business logo mark for "${name}"`,
+    category ? `a ${category}` : "a local business",
+    "Centered on a clean background, generous margin, no mockups, no device frames, no watermarks, no photorealistic scenes.",
+    "Suitable as a website header logo, favicon, and social embed image.",
+    "If letterforms appear, spell the business name exactly with clean readable typography.",
+    "Prefer a simple icon-plus-wordmark or strong monogram that works at small sizes.",
+  ];
+  if (accent && /^#[0-9a-fA-F]{6}$/.test(accent)) {
+    parts.push(`Use accent color ${accent} as a primary brand color when it fits.`);
+  }
+  if (hint) parts.push(`Style direction from the owner: ${hint}`);
+  return parts.filter(Boolean).join(" ");
+}
+
+async function openRouterGenerateLogoImage(prompt) {
+  const key = String(process.env.OPENROUTER_API_KEY || "").trim();
+  if (!key) {
+    const err = new Error("OpenRouter is not configured");
+    err.status = 503;
+    throw err;
+  }
+  const model = LOGO_GENERATION_MODEL || "openai/gpt-image-2";
+  const headers = {
+    Authorization: `Bearer ${key}`,
+    "Content-Type": "application/json",
+    "HTTP-Referer": PUBLIC_APP_URL || "https://trymoonrise.com",
+    "X-Title": "Moonrise Studio Logo",
+  };
+  const timeoutMs = Math.max(60000, Number(process.env.OPENROUTER_TIMEOUT_MS || 240000));
+  const body = {
+    model,
+    prompt: String(prompt || "").slice(0, 1500),
+    aspect_ratio: "1:1",
+    response_format: "b64_json",
+  };
+  const res = await fetch("https://openrouter.ai/api/v1/images", {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const message = data?.error?.message || `OpenRouter image error ${res.status}`;
+    const err = new Error(message);
+    err.status = res.status >= 400 && res.status < 600 ? res.status : 502;
+    throw err;
+  }
+  const first = Array.isArray(data?.data) ? data.data[0] : null;
+  let b64 = String(first?.b64_json || first?.b64Json || "").trim();
+  if (!b64 && first?.url) {
+    const imgRes = await fetch(String(first.url), { signal: AbortSignal.timeout(60000) });
+    if (!imgRes.ok) {
+      const err = new Error("Could not download generated logo");
+      err.status = 502;
+      throw err;
+    }
+    const buf = Buffer.from(await imgRes.arrayBuffer());
+    return { buffer: buf, contentType: imgRes.headers.get("content-type") || "image/png" };
+  }
+  if (!b64) {
+    const err = new Error("Model did not return an image");
+    err.status = 502;
+    throw err;
+  }
+  if (b64.startsWith("data:")) {
+    const comma = b64.indexOf(",");
+    b64 = comma >= 0 ? b64.slice(comma + 1) : b64;
+  }
+  return { buffer: Buffer.from(b64, "base64"), contentType: "image/png" };
+}
+
+app.post("/generate-logo", requireUser, logoLimiter, async (req, res) => {
+  try {
+    const projectId = req.body.projectId;
+    if (!projectId) return res.status(400).json({ error: "projectId required" });
+    const styleHint = sanitizeUserText(req.body.prompt || req.body.styleHint || "", 200);
+
+    if (!process.env.OPENROUTER_API_KEY) {
+      return respondApiError(res, new Error("OpenRouter is not configured"), "OpenRouter is not configured", 503);
+    }
+
+    const supabase = db();
+    const { data: project, error } = await supabase
+      .from("projects")
+      .select("id, user_id, business_name, business_context")
+      .eq("id", projectId)
+      .eq("user_id", req.user.id)
+      .maybeSingle();
+    if (error) throw error;
+    if (!project) return res.status(404).json({ error: "Project not found" });
+
+    const ctx =
+      project.business_context && typeof project.business_context === "object"
+        ? project.business_context
+        : {};
+    if (!ctx.businessName && project.business_name) {
+      ctx.businessName = project.business_name;
+    }
+
+    const prompt = buildLogoPrompt(ctx, styleHint);
+    const generated = await openRouterGenerateLogoImage(prompt);
+    const ext = /jpeg|jpg/i.test(generated.contentType)
+      ? "jpg"
+      : /webp/i.test(generated.contentType)
+        ? "webp"
+        : "png";
+    const contentType =
+      ext === "jpg" ? "image/jpeg" : ext === "webp" ? "image/webp" : "image/png";
+    const path = `${req.user.id}/${projectId}/${Date.now()}-logo.${ext}`;
+
+    const { error: upErr } = await supabase.storage.from("site-images").upload(path, generated.buffer, {
+      cacheControl: "3600",
+      upsert: false,
+      contentType,
+    });
+    if (upErr) throw upErr;
+
+    const { data: pub } = supabase.storage.from("site-images").getPublicUrl(path);
+    const url = String(pub?.publicUrl || "").trim();
+    if (!url) {
+      return res.status(502).json({ error: "Logo uploaded but URL is missing" });
+    }
+
+    res.json({
+      url: url + (url.includes("?") ? "&" : "?") + "t=" + Date.now(),
+      model: LOGO_GENERATION_MODEL,
+    });
+  } catch (e) {
+    console.error("generate-logo", e);
+    respondApiError(res, e, "Logo generation failed", e.status || 500);
+  }
+});
+
 app.post("/edit", requireUser, editLimiter, async (req, res) => {
   try {
     const projectId = req.body.projectId;
@@ -7265,6 +7434,19 @@ async function deployProjectToVercel(supabase, project) {
         business_context: ctx,
       })
       .eq("id", project.id);
+
+    const archivedFallback = {
+      ...project,
+      status: "published",
+      vercel_url: fakeUrl,
+      vercel_deployment_id: "local-fallback",
+      business_context: ctx,
+    };
+    await githubSiteArchive.archiveProjectToGithubSafe(supabase, archivedFallback, {
+      reason: "publish",
+      buildSlug: buildVercelProjectSlug,
+    });
+
     return { url: fakeUrl, fallback: true, watermarked: isWatermarkActive(project) };
   }
 
@@ -7352,6 +7534,18 @@ async function deployProjectToVercel(supabase, project) {
       business_context: ctx,
     })
     .eq("id", project.id);
+
+  const archivedLive = {
+    ...project,
+    status: "published",
+    vercel_url: url,
+    vercel_deployment_id: deployData.id || deployData.uid || null,
+    business_context: ctx,
+  };
+  await githubSiteArchive.archiveProjectToGithubSafe(supabase, archivedLive, {
+    reason: "publish",
+    buildSlug: buildVercelProjectSlug,
+  });
 
   return { url, deployment: deployData, watermarked: isWatermarkActive(project), vercelSlug: slug };
 }

@@ -9156,10 +9156,10 @@ body.ms-lb-pane-resizing .ms-lb-pane-resizer::before {
 .ms-lb-loading-inner {
   display: flex;
   flex-direction: column;
-  align-items: stretch;
-  gap: 0.85rem;
-  padding: 1.1rem 1rem 1.15rem;
-  width: min(26rem, calc(100% - 2rem));
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0;
+  width: min(11rem, calc(100% - 2rem));
 }
 
 .ms-lb-loading-spinner {
@@ -9182,19 +9182,23 @@ body.ms-lb-pane-resizing .ms-lb-pane-resizer::before {
 
 .ms-lb-loading-copy {
   margin: 0;
-  font-size: 0.92rem;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: #232427;
-  text-align: left;
+  font-size: 0.84rem;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  color: color-mix(in srgb, var(--ms-ink, #232427) 55%, transparent);
+  text-align: center;
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 body.ms-lb-generating .ms-lb-loading-inner {
-  width: min(32rem, calc(100% - 2rem));
+  width: min(11rem, calc(100% - 2rem));
 }
 
 body.ms-lb-generating .ms-lb-loading-copy {
-  display: none;
+  display: block;
 }
 
 .ms-lb-agent-top {
@@ -9571,16 +9575,25 @@ body.ms-lb-generating .ms-preview-frame-wrap {
   background: #fff;
 }
 
+html[data-ms-mode="dark"] .ms-lb-loading {
+  background: #111;
+}
+
+html[data-ms-mode="dark"] body.ms-lb-generating .ms-preview-frame-wrap {
+  background: #111;
+}
+
 html[data-ms-mode="dark"] .ms-lb-progress-track {
-  background: #2a2a2a;
+  background: rgba(245, 245, 245, 0.14);
 }
 
 html[data-ms-mode="dark"] .ms-lb-progress-fill {
   background: #f5f5f5;
 }
 
-html[data-ms-mode="dark"] .ms-lb-progress-pct {
-  color: #a3a3a3;
+html[data-ms-mode="dark"] .ms-lb-progress-pct,
+html[data-ms-mode="dark"] .ms-lb-loading-copy {
+  color: rgba(245, 245, 245, 0.55);
 }
 
 html[data-ms-mode="dark"] .ms-lb-tl-item::before {
@@ -9629,34 +9642,36 @@ html[data-ms-mode="dark"] .ms-lb-tl-item.is-current .ms-lb-tl-dot {
 .ms-lb-progress {
   display: flex;
   flex-direction: column;
-  align-items: stretch;
+  align-items: center;
   gap: 0.55rem;
   width: 100%;
 }
 
 .ms-lb-progress-track {
   width: 100%;
-  height: 8px;
+  height: 2.75px;
   border-radius: 999px;
-  background: #d5dde8;
+  background: color-mix(in srgb, var(--ms-ink, #232427) 12%, transparent);
   overflow: hidden;
 }
 
 .ms-lb-progress-fill {
+  display: block;
   height: 100%;
   width: 0%;
   border-radius: inherit;
-  background: linear-gradient(90deg, #232427, #232427);
-  transition: width 0.28s ease-out;
+  background: var(--ms-ink, #232427);
+  transform-origin: left center;
+  transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .ms-lb-progress-pct {
-  font-family: "IBM Plex Mono", ui-monospace, monospace;
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   font-weight: 500;
-  color: #6a6a62;
+  color: color-mix(in srgb, var(--ms-ink, #232427) 48%, transparent);
   text-align: center;
-  letter-spacing: 0.02em;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
 }
 
 .ms-lb-gen-error {
@@ -12520,6 +12535,41 @@ body.ms-lb-onboarding .ms-lb-mode {
 
 .ms-lb-widget-hint.is-ok {
   color: #15803d;
+}
+
+.ms-lb-logo-preview-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin-bottom: 0.35rem;
+}
+
+.ms-lb-logo-preview {
+  width: 64px;
+  height: 64px;
+  border-radius: 12px;
+  object-fit: contain;
+  background: #f4f4f5;
+  border: 1px solid #e5e5e5;
+  flex-shrink: 0;
+}
+
+.ms-lb-logo-preview.is-empty {
+  display: grid;
+  place-items: center;
+  color: #666666;
+  background:
+    linear-gradient(45deg, #ececef 25%, transparent 25%),
+    linear-gradient(-45deg, #ececef 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #ececef 75%),
+    linear-gradient(-45deg, transparent 75%, #ececef 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+  background-color: #fafafa;
+}
+
+.ms-lb-logo-actions {
+  flex-wrap: wrap;
 }
 
 .ms-lb-domain-provider {

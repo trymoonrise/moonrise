@@ -3,6 +3,28 @@
   "repo": "trymoonrise/moonrise",
   "updates": [
     {
+      "version": "3.2.2",
+      "date": "2026-11-30",
+      "title": "Editor logo upload and OpenRouter generate",
+      "tag": "v3.2.2",
+      "url": "https://github.com/trymoonrise/moonrise/releases/tag/v3.2.2",
+      "sections": [
+        {
+          "heading": "Studio",
+          "added": [
+            "Editor Logo widget uploads or generates a mark via OpenRouter and applies it as favicon, embed image, and header logo.",
+            "Generate loading uses a short status line and slim progress bar instead of the terminal file audit panel."
+          ]
+        },
+        {
+          "heading": "Worker",
+          "added": [
+            "POST /generate-logo creates a square business mark with openai/gpt-image-2 and stores it in site-images."
+          ]
+        }
+      ]
+    },
+    {
       "version": "3.2.1",
       "date": "2026-11-29",
       "title": "Calendar remove and edit reach the API again",

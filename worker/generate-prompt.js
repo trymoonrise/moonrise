@@ -1189,7 +1189,12 @@ function ensureDiscoveryOptimizationHtml(html, ctx = {}) {
 
   const title = buildDiscoveryTitle(ctx, out);
   const description = buildDiscoveryDescription(ctx, out);
-  const image = firstHttpImage(out);
+  const logoUrl =
+    ctx?.logo && typeof ctx.logo === "object" && ctx.logo.enabled !== false
+      ? String(ctx.logo.url || "").trim()
+      : "";
+  const image =
+    (logoUrl && /^https:\/\//i.test(logoUrl) ? logoUrl : "") || firstHttpImage(out);
   const name = String(ctx?.businessName || "").trim() || title;
   const phone = String(ctx?.phone || "").trim();
   const address = String(ctx?.address || "").trim();

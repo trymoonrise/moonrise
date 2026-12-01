@@ -170,6 +170,7 @@
     { "source": "/generate/activity", "destination": "/api" },
     { "source": "/generate/active", "destination": "/api" },
     { "source": "/edit", "destination": "/api" },
+    { "source": "/generate-logo", "destination": "/api" },
     { "source": "/checkout", "destination": "/api" },
     { "source": "/public-checkout", "destination": "/api" },
     { "source": "/fulfill-go-live", "destination": "/api" },

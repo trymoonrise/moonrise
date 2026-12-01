@@ -408,7 +408,7 @@
   }
 
   function resetAgentActivityPanel() {
-    renderAgentActivity({ thoughts: [{ text: "Reading the business" }], files: [] });
+    renderAgentActivity({ thoughts: [{ text: "Building" }], files: [] });
   }
 
   function latestAgentFile(files) {
@@ -428,78 +428,18 @@
       .trim();
     if (text) return text;
     const rel = String(file?.path || "").trim();
-    return rel ? "Writing " + rel : "Reading the business";
+    return rel ? "Writing " + rel : "Building";
   }
 
   function renderAgentActivity(data) {
+    // Minimal loading mark: keep a short status line, skip the terminal/diff UI.
     const files = Array.isArray(data?.files) ? data.files : [];
     const file = latestAgentFile(files);
     const prompt = agentPromptText(data, file);
     const thoughtEl = document.getElementById("preview-agent-thought");
-    const fileRoot = document.getElementById("preview-agent-files");
+    const copy = document.getElementById("preview-loading-copy");
     if (thoughtEl) thoughtEl.textContent = prompt;
-    if (!fileRoot) return;
-    const hunk = Array.isArray(file?.hunk) ? file.hunk.slice(0, 4) : [];
-    const signature = [
-      prompt,
-      file?.path || "",
-      String(file?.added || 0),
-      String(file?.removed || 0),
-      hunk.map((line) => (line.op || "") + (line.n || "") + (line.text || "")).join("\n"),
-    ].join("\u0000");
-    if (fileRoot.getAttribute("data-audit") === signature) return;
-    fileRoot.setAttribute("data-audit", signature);
-    fileRoot.replaceChildren();
-
-    const cmd = document.createElement("p");
-    cmd.className = "ms-lb-term-cmd";
-    cmd.textContent = prompt;
-    fileRoot.appendChild(cmd);
-    if (!file?.path) return;
-
-    const card = document.createElement("div");
-    card.className = "ms-lb-term-file";
-    card.setAttribute("data-agent-file", file.path);
-
-    const head = document.createElement("div");
-    head.className = "ms-lb-term-file-head";
-    const name = document.createElement("span");
-    name.className = "ms-lb-term-path";
-    name.textContent = file.path;
-    const stat = document.createElement("span");
-    stat.className = "ms-lb-term-stat";
-    const added = document.createElement("span");
-    added.className = "ms-lb-term-add";
-    added.textContent = "+" + (Number(file.added) || hunk.length || 0);
-    const removed = document.createElement("span");
-    removed.className = "ms-lb-term-del";
-    removed.textContent = "\u2212" + (Number(file.removed) || 0);
-    stat.append(added, removed);
-    head.append(name, stat);
-    card.appendChild(head);
-
-    if (hunk.length) {
-      const lines = document.createElement("div");
-      lines.className = "ms-lb-term-lines";
-      hunk.forEach((line) => {
-        const row = document.createElement("div");
-        const op = line?.op === "-" ? "-" : "+";
-        row.className = "ms-lb-term-line " + (op === "-" ? "is-del" : "is-add");
-        const num = document.createElement("span");
-        num.className = "ms-lb-term-n";
-        num.textContent = String(line?.n || "");
-        const mark = document.createElement("span");
-        mark.className = "ms-lb-term-op";
-        mark.textContent = op;
-        const text = document.createElement("span");
-        text.className = "ms-lb-term-text";
-        text.textContent = String(line?.text || "");
-        row.append(num, mark, text);
-        lines.appendChild(row);
-      });
-      card.appendChild(lines);
-    }
-    fileRoot.appendChild(card);
+    if (copy && genProgressActive) copy.textContent = prompt;
   }
 
   function stopAgentActivityPoll() {
@@ -551,7 +491,7 @@
     document.body.classList.add("ms-lb-generating");
     document.documentElement.classList.remove("ms-lb-boot-generating");
     resetAgentActivityPanel();
-    renderGenerateProgress(0, label || "Reading the business…");
+    renderGenerateProgress(0, label || "Building…");
     syncBuilderChannelGenerating({ cancellable: false });
     const startedAt = Date.now();
     const approachMs = 90000;
@@ -8589,6 +8529,7 @@
       publishBtn.disabled = !canPublishSite() || (!!liveSiteUrl() && !hasUnpublishedChanges());
     }
     syncContactFormWidgetUi();
+    syncLogoWidgetUi();
     syncSiteFeatureWidgets();
     syncWatermarkWidgetUi();
     syncCustomDomainWidgetUi();
@@ -9648,6 +9589,436 @@
     });
   }
 
+  function readLogoConfig() {
+    const ctx = state.project?.business_context || {};
+    const raw = ctx.logo && typeof ctx.logo === "object" ? ctx.logo : {};
+    const url = String(raw.url || "").trim();
+    return {
+      enabled: raw.enabled !== false && !!url,
+      url,
+      source: raw.source === "generated" ? "generated" : raw.source === "upload" ? "upload" : "",
+      updatedAt: String(raw.updatedAt || "").trim(),
+    };
+  }
+
+  function detectFaviconFromHtml(html) {
+    const m = String(html || "").match(
+      /<link\b[^>]*rel=["'](?:shortcut\s+)?icon["'][^>]*href=["']([^"']+)["'][^>]*>/i
+    );
+    return m ? String(m[1] || "").trim() : "";
+  }
+
+  function setLogoFeedback(msg, kind) {
+    const el = document.getElementById("lb-logo-feedback");
+    if (!el) return;
+    el.textContent = msg || "";
+    el.classList.toggle("is-error", kind === "error");
+    el.classList.toggle("is-ok", kind === "ok");
+  }
+
+  function setLogoExpanded(expanded, { animate = true } = {}) {
+    setLbWidgetExpanded(
+      document.getElementById("lb-logo-widget"),
+      document.getElementById("lb-logo-body"),
+      document.getElementById("lb-logo-enabled"),
+      expanded,
+      { animate }
+    );
+  }
+
+  function syncLogoPreview(url) {
+    const preview = document.getElementById("lb-logo-preview");
+    if (!preview) return;
+    const next = String(url || "").trim();
+    if (next) {
+      preview.src = next;
+      preview.alt = "Business logo";
+      preview.classList.remove("is-empty");
+    } else {
+      preview.removeAttribute("src");
+      preview.alt = "";
+      preview.classList.add("is-empty");
+    }
+  }
+
+  function syncLogoWidgetUi() {
+    const cfg = readLogoConfig();
+    let url = cfg.url;
+    if (!url) url = detectFaviconFromHtml(state.html || "");
+    const enabled = !!(cfg.url && cfg.enabled);
+    setLogoExpanded(enabled, { animate: false });
+    syncLogoPreview(url);
+    const summary = document.getElementById("lb-logo-summary");
+    if (summary) {
+      summary.textContent = enabled
+        ? "Applied on site"
+        : cfg.url
+          ? "Saved — toggle to apply"
+          : "Business mark and browser icon";
+    }
+    const removeBtn = document.getElementById("lb-logo-remove");
+    const createBtn = document.getElementById("lb-logo-create-new");
+    if (removeBtn) removeBtn.hidden = !cfg.url && !url;
+    if (createBtn) createBtn.hidden = !cfg.url && !url;
+  }
+
+  function upsertLogoHeadLink(doc, rel, href) {
+    if (!doc?.head) return;
+    const links = Array.from(doc.head.querySelectorAll('link[rel]'));
+    const match = links.find((el) => {
+      const r = String(el.getAttribute("rel") || "")
+        .toLowerCase()
+        .replace(/\s+/g, " ")
+        .trim();
+      return r === String(rel).toLowerCase();
+    });
+    const link = match || doc.createElement("link");
+    link.setAttribute("rel", rel);
+    link.setAttribute("href", href);
+    link.setAttribute("data-moonrise-logo", "1");
+    if (!match) doc.head.appendChild(link);
+  }
+
+  function upsertLogoHeadMeta(doc, key, content, attr) {
+    if (!doc?.head) return;
+    const sel = `meta[${attr}="${key}"]`;
+    let meta = doc.head.querySelector(sel);
+    if (!meta) {
+      meta = doc.createElement("meta");
+      meta.setAttribute(attr, key);
+      doc.head.appendChild(meta);
+    }
+    meta.setAttribute("content", content);
+    meta.setAttribute("data-moonrise-logo", "1");
+  }
+
+  function looksLikeLogoImg(img) {
+    if (!img) return false;
+    const mark = img.getAttribute("data-moonrise-logo");
+    if (mark === "1" || mark === "apply" || mark === "inject") return true;
+    const blob = [
+      img.getAttribute("alt") || "",
+      img.getAttribute("class") || "",
+      img.id || "",
+      img.getAttribute("src") || "",
+    ]
+      .join(" ")
+      .toLowerCase();
+    return /\blogo\b|\bbrand\b|\bmark\b|favicon|apple-touch/i.test(blob);
+  }
+
+  function applyLogoImagesInDoc(doc, url, businessName) {
+    const alt = String(businessName || "Logo").trim() || "Logo";
+    const existing = Array.from(doc.querySelectorAll("img")).filter(looksLikeLogoImg);
+    if (existing.length) {
+      existing.forEach((img) => {
+        if (!img.getAttribute("data-moonrise-logo-prev")) {
+          img.setAttribute("data-moonrise-logo-prev", img.getAttribute("src") || "");
+        }
+        img.setAttribute("src", url);
+        img.setAttribute("data-moonrise-logo", "apply");
+        if (!String(img.getAttribute("alt") || "").trim()) img.setAttribute("alt", alt);
+      });
+      return;
+    }
+    const brand =
+      doc.querySelector("header a, nav a, .logo a, .brand a, [class*='logo'] a, [class*='brand'] a") ||
+      doc.querySelector("header .logo, nav .logo, header .brand, nav .brand, [class*='site-logo']");
+    if (!brand) return;
+    const img = doc.createElement("img");
+    img.setAttribute("src", url);
+    img.setAttribute("alt", alt);
+    img.setAttribute("data-moonrise-logo", "inject");
+    img.setAttribute("width", "40");
+    img.setAttribute("height", "40");
+    img.style.maxHeight = "40px";
+    img.style.width = "auto";
+    img.style.height = "auto";
+    brand.insertBefore(img, brand.firstChild);
+  }
+
+  function applyLogoToHtml(html, url, businessName) {
+    const src = String(url || "").trim();
+    if (!src) return String(html || "");
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(String(html || ""), "text/html");
+    if (!doc?.documentElement) return String(html || "");
+    upsertLogoHeadLink(doc, "icon", src);
+    upsertLogoHeadLink(doc, "shortcut icon", src);
+    upsertLogoHeadLink(doc, "apple-touch-icon", src);
+    upsertLogoHeadMeta(doc, "og:image", src, "property");
+    upsertLogoHeadMeta(doc, "og:image:alt", String(businessName || "Logo").trim() || "Logo", "property");
+    upsertLogoHeadMeta(doc, "twitter:image", src, "name");
+    upsertLogoHeadMeta(doc, "twitter:image:alt", String(businessName || "Logo").trim() || "Logo", "name");
+    applyLogoImagesInDoc(doc, src, businessName);
+    return "<!DOCTYPE html>\n" + doc.documentElement.outerHTML;
+  }
+
+  function removeLogoFromHtml(html) {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(String(html || ""), "text/html");
+    if (!doc?.documentElement) return String(html || "");
+    doc.querySelectorAll("[data-moonrise-logo]").forEach((el) => {
+      if (el.tagName === "IMG") {
+        const mode = el.getAttribute("data-moonrise-logo");
+        if (mode === "inject") {
+          el.remove();
+          return;
+        }
+        const prev = el.getAttribute("data-moonrise-logo-prev");
+        if (prev) el.setAttribute("src", prev);
+        else el.removeAttribute("src");
+        el.removeAttribute("data-moonrise-logo");
+        el.removeAttribute("data-moonrise-logo-prev");
+        return;
+      }
+      el.remove();
+    });
+    return "<!DOCTYPE html>\n" + doc.documentElement.outerHTML;
+  }
+
+  async function persistLogoContext(logo, html) {
+    const ctx = {
+      ...(state.project?.business_context || {}),
+      logo,
+    };
+    state.project = { ...(state.project || {}), business_context: ctx };
+    if (html != null) state.html = html;
+    if (!state.projectId) return;
+    const patch = { business_context: ctx };
+    if (html != null) patch.html = html;
+    await persistProjectPatch(patch, { reload: false });
+    if (state.project) {
+      state.project.business_context = ctx;
+      if (html != null) state.project.html = html;
+    }
+  }
+
+  async function applyLogoToSite(url, { source, enabled = true, publishLive = true } = {}) {
+    const nextUrl = String(url || "").trim();
+    if (!nextUrl) throw new Error("Logo URL is missing.");
+    if (!state.html) throw new Error("Generate a site before applying a logo.");
+    const name =
+      String(state.project?.business_context?.businessName || state.project?.business_name || "").trim() ||
+      "Logo";
+    const html = applyLogoToHtml(state.html, nextUrl, name);
+    const logo = {
+      enabled: !!enabled,
+      url: nextUrl,
+      source: source === "generated" ? "generated" : "upload",
+      updatedAt: new Date().toISOString(),
+    };
+    await persistLogoContext(logo, html);
+    writePreviewDocument(html);
+    scheduleEditAutosave();
+    setPublishEnabled();
+    syncLogoWidgetUi();
+    if (publishLive && liveSiteUrl()) {
+      setLogoFeedback("Applying on your live site...");
+      await publish();
+      setLogoFeedback("Logo is live on your site.", "ok");
+      window.StudioToast?.success?.("Logo applied");
+    } else {
+      setLogoFeedback("Logo applied to your site.", "ok");
+      window.StudioToast?.success?.("Logo applied");
+    }
+  }
+
+  async function removeLogoFromSite({ publishLive = true } = {}) {
+    const cfg = readLogoConfig();
+    let html = state.html || "";
+    if (html) {
+      html = removeLogoFromHtml(html);
+      // Also strip icon/og tags that still point at the removed URL.
+      if (cfg.url) {
+        const escaped = cfg.url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        html = html.replace(
+          new RegExp(`<link\\b[^>]*href=["']${escaped}["'][^>]*>`, "gi"),
+          ""
+        );
+        html = html.replace(
+          new RegExp(
+            `<meta\\b[^>]*(?:property|name)=["'](?:og:image|og:image:alt|twitter:image|twitter:image:alt)["'][^>]*content=["']${escaped}["'][^>]*>`,
+            "gi"
+          ),
+          ""
+        );
+        html = html.replace(
+          new RegExp(
+            `<meta\\b[^>]*content=["']${escaped}["'][^>]*(?:property|name)=["'](?:og:image|twitter:image)["'][^>]*>`,
+            "gi"
+          ),
+          ""
+        );
+      }
+    }
+    await persistLogoContext(
+      { enabled: false, url: "", source: "", updatedAt: new Date().toISOString() },
+      html || state.html
+    );
+    if (html) writePreviewDocument(html);
+    scheduleEditAutosave();
+    setPublishEnabled();
+    syncLogoWidgetUi();
+    if (publishLive && liveSiteUrl()) {
+      setLogoFeedback("Removing from your live site...");
+      await publish();
+      setLogoFeedback("Logo removed.", "ok");
+    } else {
+      setLogoFeedback("Logo removed.", "ok");
+    }
+    window.StudioToast?.success?.("Logo removed");
+  }
+
+  async function setLogoEnabledFromToggle(enabled) {
+    setLogoFeedback("");
+    const cfg = readLogoConfig();
+    if (enabled) {
+      if (!cfg.url) {
+        setLogoExpanded(true, { animate: true });
+        setLogoFeedback("Upload or generate a logo first.", "error");
+        const enabledEl = document.getElementById("lb-logo-enabled");
+        if (enabledEl) enabledEl.checked = false;
+        return;
+      }
+      try {
+        await applyLogoToSite(cfg.url, { source: cfg.source || "upload", enabled: true });
+      } catch (e) {
+        setLogoFeedback(e.message || "Could not apply logo", "error");
+        const enabledEl = document.getElementById("lb-logo-enabled");
+        if (enabledEl) enabledEl.checked = false;
+      }
+      return;
+    }
+    // Toggle off: keep URL, strip from HTML.
+    try {
+      if (!state.html || !cfg.url) {
+        await persistLogoContext({ ...cfg, enabled: false, url: cfg.url || "" }, null);
+        syncLogoWidgetUi();
+        return;
+      }
+      let html = removeLogoFromHtml(state.html);
+      const escaped = cfg.url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      html = html.replace(new RegExp(`<link\\b[^>]*href=["']${escaped}["'][^>]*>`, "gi"), "");
+      html = html.replace(
+        new RegExp(
+          `<meta\\b[^>]*(?:property|name)=["'](?:og:image|og:image:alt|twitter:image|twitter:image:alt)["'][^>]*content=["']${escaped}["'][^>]*>`,
+          "gi"
+        ),
+        ""
+      );
+      await persistLogoContext(
+        {
+          enabled: false,
+          url: cfg.url,
+          source: cfg.source || "",
+          updatedAt: new Date().toISOString(),
+        },
+        html
+      );
+      writePreviewDocument(html);
+      scheduleEditAutosave();
+      setPublishEnabled();
+      syncLogoWidgetUi();
+      if (liveSiteUrl()) {
+        setLogoFeedback("Updating live site...");
+        await publish();
+      }
+      setLogoFeedback("Logo turned off. Toggle on to reapply.", "ok");
+    } catch (e) {
+      setLogoFeedback(e.message || "Could not update logo", "error");
+      const enabledEl = document.getElementById("lb-logo-enabled");
+      if (enabledEl) enabledEl.checked = true;
+    }
+  }
+
+  async function handleLogoUpload(file) {
+    setLogoFeedback("");
+    if (!file) return;
+    if (!state.projectId) {
+      setLogoFeedback("Generate a site before uploading a logo.", "error");
+      return;
+    }
+    const uploadBtn = document.getElementById("lb-logo-upload");
+    try {
+      if (uploadBtn) uploadBtn.disabled = true;
+      setLogoFeedback("Uploading...");
+      const url = await uploadSiteImage(file);
+      const enabledEl = document.getElementById("lb-logo-enabled");
+      if (enabledEl) enabledEl.checked = true;
+      await applyLogoToSite(url, { source: "upload", enabled: true });
+    } catch (e) {
+      setLogoFeedback(e.message || "Upload failed", "error");
+      window.StudioToast?.error?.(e.message || "Upload failed");
+    } finally {
+      if (uploadBtn) uploadBtn.disabled = false;
+      const input = document.getElementById("lb-logo-file");
+      if (input) input.value = "";
+    }
+  }
+
+  async function handleLogoGenerate({ createNew = false } = {}) {
+    setLogoFeedback("");
+    if (!state.projectId) {
+      setLogoFeedback("Generate a site before creating a logo.", "error");
+      return;
+    }
+    const genBtn = document.getElementById("lb-logo-generate");
+    const createBtn = document.getElementById("lb-logo-create-new");
+    const prompt = sanitizeClientText(document.getElementById("lb-logo-prompt")?.value || "", 200);
+    try {
+      if (genBtn) {
+        genBtn.disabled = true;
+        genBtn.textContent = "Generating...";
+      }
+      if (createBtn) createBtn.disabled = true;
+      setLogoFeedback(createNew ? "Creating a new logo..." : "Generating logo...");
+      const data = await workerPost("/generate-logo", {
+        projectId: state.projectId,
+        prompt,
+      });
+      const url = String(data?.url || "").trim();
+      if (!url) throw new Error("Logo generation returned no image.");
+      const enabledEl = document.getElementById("lb-logo-enabled");
+      if (enabledEl) enabledEl.checked = true;
+      await applyLogoToSite(url, { source: "generated", enabled: true });
+    } catch (e) {
+      setLogoFeedback(e.message || "Could not generate logo", "error");
+      window.StudioToast?.error?.(e.message || "Could not generate logo");
+    } finally {
+      if (genBtn) {
+        genBtn.disabled = false;
+        genBtn.textContent = "Generate";
+      }
+      if (createBtn) createBtn.disabled = false;
+    }
+  }
+
+  function bindLogoWidget() {
+    document.getElementById("lb-logo-enabled")?.addEventListener("change", (e) => {
+      setLogoExpanded(!!e.target.checked);
+      void setLogoEnabledFromToggle(!!e.target.checked);
+    });
+    document.getElementById("lb-logo-upload")?.addEventListener("click", () => {
+      document.getElementById("lb-logo-file")?.click();
+    });
+    document.getElementById("lb-logo-file")?.addEventListener("change", (e) => {
+      const file = e.target?.files?.[0];
+      if (file) void handleLogoUpload(file);
+    });
+    document.getElementById("lb-logo-generate")?.addEventListener("click", () => {
+      void handleLogoGenerate({ createNew: false });
+    });
+    document.getElementById("lb-logo-create-new")?.addEventListener("click", () => {
+      void handleLogoGenerate({ createNew: true });
+    });
+    document.getElementById("lb-logo-remove")?.addEventListener("click", () => {
+      void removeLogoFromSite().catch((e) => {
+        setLogoFeedback(e.message || "Could not remove logo", "error");
+      });
+    });
+  }
+
   function isUploadSourcedProject(project) {
     if (!project) return false;
     const ctx = project.business_context;
@@ -10233,6 +10604,7 @@
       void saveContactFromSettings();
     });
     bindContactFormWidget();
+    bindLogoWidget();
     mountSiteFeatureWidgets();
     bindWatermarkWidget();
     bindCustomDomainWidget();

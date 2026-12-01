@@ -217,10 +217,16 @@ function metaContent(html, name) {
   return content ? content[1] : "";
 }
 
+function logoUrlFromContext(ctx) {
+  const logo = ctx && ctx.logo && typeof ctx.logo === "object" ? ctx.logo : null;
+  if (!logo || logo.enabled === false) return "";
+  return httpsUrl(logo.url);
+}
+
 function buildBlock(html, ctx) {
   const name = clean(ctx && ctx.businessName, 120);
   const description = buildDescription(ctx);
-  const image = firstContentImage(html);
+  const image = logoUrlFromContext(ctx) || firstContentImage(html);
   const lines = [MARK_START];
   const existingDesc = metaContent(html, "description");
   const canonical = httpsUrl(ctx && ctx.canonicalUrl);
@@ -398,6 +404,14 @@ function factsFromProject(project, options) {
     httpsUrl(customEnabled ? customHost : "") ||
     httpsUrl(project && project.vercel_url) ||
     "";
+  const logo =
+    stored.logo && typeof stored.logo === "object"
+      ? {
+          enabled: stored.logo.enabled !== false,
+          url: String(stored.logo.url || "").trim(),
+          source: String(stored.logo.source || "").trim(),
+        }
+      : null;
   return {
     businessName: clean(project && project.business_name, 120) || clean(stored.businessName, 120),
     category: clean(stored.category, 80),
@@ -408,6 +422,7 @@ function factsFromProject(project, options) {
     mapsUrl: stored.mapsUrl || "",
     website: stored.website || "",
     canonicalUrl: published,
+    logo: logo && logo.url ? logo : null,
   };
 }
 
