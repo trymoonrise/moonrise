@@ -3,6 +3,27 @@
   "repo": "trymoonrise/moonrise",
   "updates": [
     {
+      "version": "3.2.3",
+      "date": "2026-11-30",
+      "title": "Private GitHub archives for every generated site",
+      "tag": "v3.2.3",
+      "url": "https://github.com/trymoonrise/moonrise/releases/tag/v3.2.3",
+      "sections": [
+        {
+          "heading": "Worker",
+          "added": [
+            "After generate, redesign, or publish, each site is archived to a private trymoonrise GitHub repo with index.html, README, and moonrise.json."
+          ]
+        },
+        {
+          "heading": "Security",
+          "added": [
+            "Site archives use the server GITHUB_TOKEN under the trymoonrise org and stay private; archive failures never block generate or publish."
+          ]
+        }
+      ]
+    },
+    {
       "version": "3.2.2",
       "date": "2026-11-30",
       "title": "Editor logo upload and OpenRouter generate",
