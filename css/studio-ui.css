@@ -194,6 +194,26 @@ html:not([data-ms-mode="dark"]) .ms-dash-tool {
   border-radius: var(--ms-radius-pill, 999px) !important;
 }
 
+/* Editor widget action rows: compact, not global pill CTAs. */
+.ms-lb-domain-actions .ms-btn,
+.ms-lb-logo-actions .ms-btn,
+.ms-lb-domain-check {
+  height: auto !important;
+  min-height: 0 !important;
+  padding: 0.26rem 0.55rem !important;
+  font-size: 0.7rem !important;
+  font-weight: 600 !important;
+  letter-spacing: 0 !important;
+  line-height: 1.15 !important;
+  border-radius: 7px !important;
+}
+
+html:not([data-ms-mode="dark"]) .ms-lb-domain-actions .ms-btn-secondary,
+html:not([data-ms-mode="dark"]) .ms-lb-logo-actions .ms-btn-secondary {
+  border-width: 1px !important;
+  border-radius: 7px !important;
+}
+
 html:not([data-ms-mode="dark"]) .ms-dash-tool svg,
 html:not([data-ms-mode="dark"]) .ms-dash-overview .ms-dash-tool svg,
 html:not([data-ms-mode="dark"]) .ms-dash-metric-edit {

@@ -3,6 +3,21 @@
   "repo": "trymoonrise/moonrise",
   "updates": [
     {
+      "version": "3.2.7",
+      "date": "2026-12-01",
+      "title": "Compact editor widget action buttons",
+      "tag": "v3.2.7",
+      "url": "https://github.com/trymoonrise/moonrise/releases/tag/v3.2.7",
+      "sections": [
+        {
+          "heading": "Studio",
+          "added": [
+            "Logo and other editor widget action buttons are smaller and squared off instead of oversized pills."
+          ]
+        }
+      ]
+    },
+    {
       "version": "3.2.6",
       "date": "2026-12-01",
       "title": "Editor widget status moves to toast announcements",
