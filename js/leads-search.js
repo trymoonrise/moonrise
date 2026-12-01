@@ -2633,6 +2633,8 @@
     if (pick.description) params.set("description", String(pick.description).slice(0, 400));
     if (pick.rating) params.set("rating", String(pick.rating));
     if (pick.reviewCount) params.set("reviews", String(pick.reviewCount));
+    if (pick.reviewQuote) params.set("reviewQuote", String(pick.reviewQuote).slice(0, 400));
+    if (pick.imageUrl) params.set("imageUrl", String(pick.imageUrl).slice(0, 500));
     try {
       const json = JSON.stringify(pick);
       const b64 = btoa(unescape(encodeURIComponent(json)))

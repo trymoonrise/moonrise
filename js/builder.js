@@ -137,6 +137,10 @@
       mapsUrl: "",
       website: "",
       hours: "",
+      rating: "",
+      reviewCount: "",
+      imageUrl: "",
+      reviewQuote: "",
     },
     linkBusiness: {
       businessName: "",
@@ -147,6 +151,10 @@
       mapsUrl: "",
       website: "",
       hours: "",
+      rating: "",
+      reviewCount: "",
+      imageUrl: "",
+      reviewQuote: "",
     },
   };
 
@@ -408,7 +416,7 @@
   }
 
   function resetAgentActivityPanel() {
-    renderAgentActivity({ thoughts: [{ text: "Building" }], files: [] });
+    renderAgentActivity({ thoughts: [{ text: "Loading template" }], files: [] });
   }
 
   function latestAgentFile(files) {
@@ -428,7 +436,18 @@
       .trim();
     if (text) return text;
     const rel = String(file?.path || "").trim();
-    return rel ? "Writing " + rel : "Building";
+    return rel ? "Filling site" : "Loading template";
+  }
+
+  function progressPctForLabel(label) {
+    const t = String(label || "").toLowerCase();
+    if (/loading template/.test(t)) return 18;
+    if (/gathering reviews/.test(t)) return 36;
+    if (/writing copy/.test(t)) return 55;
+    if (/filling site/.test(t)) return 72;
+    if (/saving the page|checking/.test(t)) return 88;
+    if (/website ready|ready/.test(t)) return 100;
+    return null;
   }
 
   function renderAgentActivity(data) {
@@ -440,6 +459,10 @@
     const copy = document.getElementById("preview-loading-copy");
     if (thoughtEl) thoughtEl.textContent = prompt;
     if (copy && genProgressActive) copy.textContent = prompt;
+    const mapped = progressPctForLabel(prompt);
+    if (mapped != null && genProgressActive && mapped > genProgressPct) {
+      renderGenerateProgress(mapped, prompt);
+    }
   }
 
   function stopAgentActivityPoll() {
@@ -925,6 +948,15 @@
     const website = String(p.website || p.websiteUrl || "").trim();
     const hours = String(p.hours || "").trim();
     const description = String(p.description || p.about || "").trim();
+    const reviewQuote = String(p.reviewQuote || p.review_quote || "").trim();
+    const imageUrl = String(p.imageUrl || p.image_url || "").trim();
+    const rating = p.rating != null && p.rating !== "" ? String(p.rating) : "";
+    const reviewCount =
+      p.reviewCount != null && p.reviewCount !== ""
+        ? String(p.reviewCount)
+        : p.reviews != null && p.reviews !== ""
+          ? String(p.reviews)
+          : "";
     if (p.leadId) state.leadId = String(p.leadId);
     if (name) setBusinessValue("businessName", name, !force);
     if (category) setBusinessValue("category", category, !force);
@@ -933,6 +965,10 @@
     if (website) setBusinessValue("website", website, !force);
     if (hours) setBusinessValue("hours", hours, !force);
     if (description) setBusinessValue("description", description, !force);
+    if (reviewQuote) setBusinessValue("reviewQuote", reviewQuote, !force);
+    if (imageUrl) setBusinessValue("imageUrl", imageUrl, !force);
+    if (rating) setBusinessValue("rating", rating, !force);
+    if (reviewCount) setBusinessValue("reviewCount", reviewCount, !force);
     if (maps) {
       setBusinessValue("mapsUrl", maps, !force);
       state.mapsReady = true;
@@ -1004,6 +1040,10 @@
         website: p.get("website") || "",
         hours: p.get("hours") || "",
         description: p.get("description") || "",
+        reviewQuote: p.get("reviewQuote") || p.get("review_quote") || "",
+        imageUrl: p.get("imageUrl") || p.get("image_url") || "",
+        rating: p.get("rating") || "",
+        reviewCount: p.get("reviews") || p.get("reviewCount") || "",
         leadId: state.leadId,
       },
       { force: true }
@@ -1064,6 +1104,10 @@
         website: pick.website || pick.websiteUrl,
         hours: pick.hours,
         description: pick.description || pick.about,
+        reviewQuote: pick.reviewQuote || pick.review_quote,
+        imageUrl: pick.imageUrl || pick.image_url,
+        rating: pick.rating,
+        reviewCount: pick.reviewCount,
       },
       { force: true }
     );
@@ -2277,8 +2321,34 @@
       data.address || data.formatted_address || data.city_state_zip || ""
     ).trim();
     const mapsUrl = String(data.mapsUrl || data.maps_url || data.url || "").trim();
+    const website = String(data.website || data.websiteUrl || data.website_url || "").trim();
+    const hours = String(data.hours || data.full_hours || "").trim();
+    const description = String(data.description || data.about || "").trim();
+    const reviewQuote = String(data.reviewQuote || data.review_quote || "").trim();
+    const imageUrl = String(data.imageUrl || data.image_url || "").trim();
+    const rating =
+      data.rating != null && data.rating !== "" ? String(data.rating).trim() : "";
+    const reviewCount =
+      data.reviewCount != null && data.reviewCount !== ""
+        ? String(data.reviewCount).trim()
+        : data.review_count != null && data.review_count !== ""
+          ? String(data.review_count).trim()
+          : "";
     if (!businessName && !category && !phone && !address && !mapsUrl) return null;
-    return { businessName, category, phone, address, mapsUrl };
+    return {
+      businessName,
+      category,
+      phone,
+      address,
+      mapsUrl,
+      website,
+      hours,
+      description,
+      reviewQuote,
+      imageUrl,
+      rating,
+      reviewCount,
+    };
   }
 
   /** Store resolved Google / lead details without changing manual input fields. */
@@ -2286,26 +2356,26 @@
     const d = normalizeResolvedDetails(data);
     if (!d) return false;
     let filled = false;
-    if (d.businessName) {
-      state.linkBusiness.businessName = d.businessName;
-      filled = true;
-    }
-    if (d.category) {
-      state.linkBusiness.category = d.category;
-      filled = true;
-    }
-    if (d.phone) {
-      state.linkBusiness.phone = d.phone;
-      filled = true;
-    }
-    if (d.address) {
-      state.linkBusiness.address = d.address;
-      filled = true;
-    }
-    if (d.mapsUrl) {
-      state.linkBusiness.mapsUrl = d.mapsUrl;
-      filled = true;
-    }
+    const keys = [
+      "businessName",
+      "category",
+      "phone",
+      "address",
+      "mapsUrl",
+      "website",
+      "hours",
+      "description",
+      "reviewQuote",
+      "imageUrl",
+      "rating",
+      "reviewCount",
+    ];
+    keys.forEach((key) => {
+      if (d[key]) {
+        state.linkBusiness[key] = d[key];
+        filled = true;
+      }
+    });
     state.mapsReady = true;
     updateOnboardContinue();
     return filled;
@@ -2316,26 +2386,26 @@
     const d = normalizeResolvedDetails(data);
     if (!d) return false;
     let filled = false;
-    if (d.businessName) {
-      setBusinessValue("businessName", d.businessName);
-      filled = true;
-    }
-    if (d.category) {
-      setBusinessValue("category", d.category);
-      filled = true;
-    }
-    if (d.phone) {
-      setBusinessValue("phone", d.phone);
-      filled = true;
-    }
-    if (d.address) {
-      setBusinessValue("address", d.address);
-      filled = true;
-    }
-    if (d.mapsUrl) {
-      setBusinessValue("mapsUrl", d.mapsUrl);
-      filled = true;
-    }
+    const keys = [
+      "businessName",
+      "category",
+      "phone",
+      "address",
+      "mapsUrl",
+      "website",
+      "hours",
+      "description",
+      "reviewQuote",
+      "imageUrl",
+      "rating",
+      "reviewCount",
+    ];
+    keys.forEach((key) => {
+      if (d[key]) {
+        setBusinessValue(key, d[key]);
+        filled = true;
+      }
+    });
     state.mapsReady = true;
     syncBusinessToOnboard(true);
     captureOnboardDetails();
@@ -2343,45 +2413,51 @@
     return filled;
   }
 
+  function mapLeadRowToDetails(data, mapsUrl) {
+    if (!data?.business_name) return null;
+    return {
+      businessName: String(data.business_name || "").trim(),
+      phone: String(data.phone || "").trim(),
+      address: String(data.address || data.city_state_zip || "").trim(),
+      category: String(data.category || "").trim(),
+      mapsUrl: String(data.maps_url || mapsUrl).trim(),
+      website: String(data.website_url || "").trim(),
+      hours: String(data.hours || data.full_hours || "").trim(),
+      description: String(data.review_quote || "").trim(),
+      reviewQuote: String(data.review_quote || "").trim(),
+      imageUrl: String(data.image_url || "").trim(),
+      rating: data.rating != null ? data.rating : "",
+      reviewCount: data.review_count != null ? data.review_count : "",
+    };
+  }
+
   async function lookupLeadDetailsClient(mapsUrl, businessName) {
     try {
       const client = sb();
       if (!client) return null;
+      const leadSelect =
+        "business_name,phone,address,category,maps_url,city_state_zip,website_url,hours,full_hours,rating,review_count,review_quote,image_url";
       const urls = [...new Set([mapsUrl, String(mapsUrl || "").split("?")[0]].filter(Boolean))];
       for (const u of urls) {
         const { data } = await client
           .from("leads")
-          .select("business_name,phone,address,category,maps_url,city_state_zip")
+          .select(leadSelect)
           .eq("maps_url", u)
           .limit(1)
           .maybeSingle();
-        if (data?.business_name) {
-          return {
-            businessName: String(data.business_name || "").trim(),
-            phone: String(data.phone || "").trim(),
-            address: String(data.address || data.city_state_zip || "").trim(),
-            category: String(data.category || "").trim(),
-            mapsUrl: String(data.maps_url || mapsUrl).trim(),
-          };
-        }
+        const mapped = mapLeadRowToDetails(data, mapsUrl);
+        if (mapped) return mapped;
       }
       const name = String(businessName || nameFromMapsUrl(mapsUrl) || "").trim();
       if (name.length >= 4) {
         const { data } = await client
           .from("leads")
-          .select("business_name,phone,address,category,maps_url,city_state_zip")
+          .select(leadSelect)
           .ilike("business_name", name)
           .limit(1)
           .maybeSingle();
-        if (data?.business_name) {
-          return {
-            businessName: String(data.business_name || "").trim(),
-            phone: String(data.phone || "").trim(),
-            address: String(data.address || data.city_state_zip || "").trim(),
-            category: String(data.category || "").trim(),
-            mapsUrl: String(data.maps_url || mapsUrl).trim(),
-          };
-        }
+        const mapped = mapLeadRowToDetails(data, mapsUrl);
+        if (mapped) return mapped;
       }
     } catch (_) {
       /* ignore - optional enrichment */
@@ -2670,6 +2746,11 @@
     let category = sanitizeClientText(businessValue("category"), 80);
     if (/^(uncategorized|category not listed)$/i.test(category)) category = "";
     if (!category) category = inferCategoryFromName(businessName);
+    const rating = sanitizeClientText(businessValue("rating") || params().get("rating") || "", 12);
+    const reviewCount = sanitizeClientText(
+      businessValue("reviewCount") || params().get("reviews") || params().get("reviewCount") || "",
+      12
+    );
     return {
       businessName,
       category,
@@ -2679,6 +2760,10 @@
       mapsUrl,
       website: sanitizeClientText(businessValue("website"), 500),
       hours: sanitizeClientText(businessValue("hours"), 200),
+      imageUrl: sanitizeClientText(businessValue("imageUrl"), 800),
+      reviewQuote: sanitizeClientText(businessValue("reviewQuote"), 500),
+      rating,
+      reviewCount,
       notes,
       leadId: state.leadId,
       templateId: state.templateId || DEFAULT_TEMPLATE_ID || "local-service",
@@ -6444,7 +6529,7 @@
     applyPickFromStorageOrQuery(params(), { retain: false });
     setPromptBusy(
       true,
-      isRedesign ? "Redesigning with Special Prompt..." : "Moonrise agent is building..."
+      isRedesign ? "Refreshing template…" : "Loading template…"
     );
     updateOnboardContinue();
     const generatedHtmlKeep = { html: "" };
@@ -6461,7 +6546,7 @@
           typeof window.resolveWorkerUrl === "function" ? window.resolveWorkerUrl() : base;
         throw new Error(workerUnreachableMessage(primary || base, e?.message || e));
       }
-      renderGenerateProgress(Math.max(genProgressPct, 18), "Writing copy...");
+      renderGenerateProgress(Math.max(genProgressPct, 18), "Loading template…");
       const headers = await authHeaders();
       const requestId = createGenerateRequestId(isRedesign, opts);
       writeGenInflight({
@@ -9737,11 +9822,11 @@
     clearDiscoveryScanResults();
     setDiscoveryFeedback("");
     if (!state.projectId) {
-      setDiscoveryFeedback("Generate and publish a site first.", "error");
+      window.StudioToast?.info?.("Generate and publish a site first.");
       return;
     }
     if (!liveSiteUrl()) {
-      setDiscoveryFeedback("Publish the site first so there is a live URL to scan.", "error");
+      window.StudioToast?.info?.("Publish the site first so there is a live URL to scan.");
       return;
     }
     try {
@@ -9752,7 +9837,8 @@
       setDiscoveryFeedback("Scanning the live site for SEO, GEO, and AI exposure...");
       const data = await workerPost("/discovery-scan", { projectId: state.projectId });
       if (data?.error && !(Array.isArray(data.checks) && data.checks.length)) {
-        setDiscoveryFeedback(data.error, "error");
+        setDiscoveryFeedback("");
+        window.StudioToast?.info?.(data.error);
         return;
       }
       renderDiscoveryScanResults(data);
@@ -9801,6 +9887,8 @@
     });
   }
 
+  const LOGO_HISTORY_MAX = 8;
+
   function readLogoConfig() {
     const ctx = state.project?.business_context || {};
     const raw = ctx.logo && typeof ctx.logo === "object" ? ctx.logo : {};
@@ -9811,6 +9899,57 @@
       source: raw.source === "generated" ? "generated" : raw.source === "upload" ? "upload" : "",
       updatedAt: String(raw.updatedAt || "").trim(),
     };
+  }
+
+  function normalizeLogoHistoryEntry(entry) {
+    if (!entry || typeof entry !== "object") return null;
+    const url = String(entry.url || "").trim();
+    if (!url || !/^https?:\/\//i.test(url)) return null;
+    return {
+      url,
+      source: entry.source === "generated" ? "generated" : entry.source === "upload" ? "upload" : "",
+      updatedAt: String(entry.updatedAt || "").trim(),
+    };
+  }
+
+  function readLogoHistory() {
+    const ctx = state.project?.business_context || {};
+    const raw = Array.isArray(ctx.logoHistory) ? ctx.logoHistory : [];
+    const seen = new Set();
+    const out = [];
+    for (const item of raw) {
+      const entry = normalizeLogoHistoryEntry(item);
+      if (!entry || seen.has(entry.url)) continue;
+      seen.add(entry.url);
+      out.push(entry);
+      if (out.length >= LOGO_HISTORY_MAX) break;
+    }
+    return out;
+  }
+
+  function buildLogoHistory(nextEntries, { currentUrl = "", excludeUrl = "" } = {}) {
+    const seen = new Set();
+    const skip = new Set(
+      [String(currentUrl || "").trim(), String(excludeUrl || "").trim()].filter(Boolean)
+    );
+    const out = [];
+    for (const item of nextEntries || []) {
+      const entry = normalizeLogoHistoryEntry(item);
+      if (!entry || skip.has(entry.url) || seen.has(entry.url)) continue;
+      seen.add(entry.url);
+      out.push(entry);
+      if (out.length >= LOGO_HISTORY_MAX) break;
+    }
+    return out;
+  }
+
+  function rememberLogoInHistory(previousLogo, { excludeUrl = "" } = {}) {
+    const prev = normalizeLogoHistoryEntry(previousLogo);
+    if (!prev) return readLogoHistory();
+    return buildLogoHistory([prev, ...readLogoHistory()], {
+      currentUrl: excludeUrl,
+      excludeUrl,
+    });
   }
 
   function detectFaviconFromHtml(html) {
@@ -9853,6 +9992,67 @@
     }
   }
 
+  function renderLogoHistory() {
+    const wrap = document.getElementById("lb-logo-history");
+    const row = document.getElementById("lb-logo-history-row");
+    if (!wrap || !row) return;
+    const cfg = readLogoConfig();
+    const history = readLogoHistory();
+    const items = [];
+    if (cfg.url) {
+      items.push({
+        url: cfg.url,
+        source: cfg.source || "",
+        updatedAt: cfg.updatedAt || "",
+        current: true,
+      });
+    }
+    history.forEach((entry) => {
+      if (cfg.url && entry.url === cfg.url) return;
+      items.push({ ...entry, current: false });
+    });
+    if (!items.length) {
+      row.innerHTML = "";
+      wrap.hidden = true;
+      return;
+    }
+    wrap.hidden = false;
+    row.innerHTML = items
+      .map((item, index) => {
+        const safeUrl = String(item.url || "")
+          .replace(/&/g, "&amp;")
+          .replace(/"/g, "&quot;")
+          .replace(/</g, "&lt;");
+        const label = item.current
+          ? "Current logo"
+          : item.source === "generated"
+            ? "Previous generated logo"
+            : item.source === "upload"
+              ? "Previous uploaded logo"
+              : "Previous logo";
+        return (
+          '<button type="button" class="ms-lb-logo-history-item' +
+          (item.current ? " is-current" : "") +
+          '" role="listitem" data-logo-history-url="' +
+          safeUrl +
+          '" data-logo-history-source="' +
+          String(item.source || "").replace(/"/g, "") +
+          '" data-logo-history-index="' +
+          index +
+          '" title="' +
+          label +
+          '" aria-label="' +
+          label +
+          '"' +
+          (item.current ? " disabled" : "") +
+          '><img src="' +
+          safeUrl +
+          '" alt="" width="44" height="44" loading="lazy" decoding="async"></button>'
+        );
+      })
+      .join("");
+  }
+
   function syncLogoWidgetUi() {
     const cfg = readLogoConfig();
     let url = cfg.url;
@@ -9872,6 +10072,7 @@
     const createBtn = document.getElementById("lb-logo-create-new");
     if (removeBtn) removeBtn.hidden = !cfg.url && !url;
     if (createBtn) createBtn.hidden = !cfg.url && !url;
+    renderLogoHistory();
   }
 
   function upsertLogoHeadLink(doc, rel, href) {
@@ -9989,11 +10190,12 @@
     return "<!DOCTYPE html>\n" + doc.documentElement.outerHTML;
   }
 
-  async function persistLogoContext(logo, html) {
+  async function persistLogoContext(logo, html, { logoHistory } = {}) {
     const ctx = {
       ...(state.project?.business_context || {}),
       logo,
     };
+    if (Array.isArray(logoHistory)) ctx.logoHistory = logoHistory;
     state.project = { ...(state.project || {}), business_context: ctx };
     if (html != null) state.html = html;
     if (!state.projectId) return;
@@ -10010,6 +10212,7 @@
     const nextUrl = String(url || "").trim();
     if (!nextUrl) throw new Error("Logo URL is missing.");
     if (!state.html) throw new Error("Generate a site before applying a logo.");
+    const previous = readLogoConfig();
     const name =
       String(state.project?.business_context?.businessName || state.project?.business_name || "").trim() ||
       "Logo";
@@ -10017,10 +10220,11 @@
     const logo = {
       enabled: !!enabled,
       url: nextUrl,
-      source: source === "generated" ? "generated" : "upload",
+      source: source === "generated" ? "generated" : source === "upload" ? "upload" : source || "upload",
       updatedAt: new Date().toISOString(),
     };
-    await persistLogoContext(logo, html);
+    const logoHistory = rememberLogoInHistory(previous, { excludeUrl: nextUrl });
+    await persistLogoContext(logo, html, { logoHistory });
     writePreviewDocument(html);
     scheduleEditAutosave();
     setPublishEnabled();
@@ -10028,12 +10232,29 @@
     if (publishLive && liveSiteUrl()) {
       setLogoFeedback("Applying on your live site...");
       await publish();
-      setLogoFeedback("Logo is live on your site.", "ok");
+      setLogoFeedback("");
       window.StudioToast?.success?.("Logo applied");
     } else {
-      setLogoFeedback("Logo applied to your site.", "ok");
+      setLogoFeedback("");
       window.StudioToast?.success?.("Logo applied");
     }
+  }
+
+  async function restoreLogoFromHistory(url, source) {
+    const nextUrl = String(url || "").trim();
+    if (!nextUrl) return;
+    const cfg = readLogoConfig();
+    if (cfg.url && cfg.url === nextUrl) {
+      setLogoFeedback("That logo is already current.", "ok");
+      return;
+    }
+    setLogoFeedback("Restoring previous logo...");
+    const enabledEl = document.getElementById("lb-logo-enabled");
+    if (enabledEl) enabledEl.checked = true;
+    await applyLogoToSite(nextUrl, {
+      source: source === "generated" ? "generated" : source === "upload" ? "upload" : "upload",
+      enabled: true,
+    });
   }
 
   async function removeLogoFromSite({ publishLive = true } = {}) {
@@ -10064,9 +10285,11 @@
         );
       }
     }
+    const logoHistory = rememberLogoInHistory(cfg);
     await persistLogoContext(
       { enabled: false, url: "", source: "", updatedAt: new Date().toISOString() },
-      html || state.html
+      html || state.html,
+      { logoHistory }
     );
     if (html) writePreviewDocument(html);
     scheduleEditAutosave();
@@ -10075,9 +10298,9 @@
     if (publishLive && liveSiteUrl()) {
       setLogoFeedback("Removing from your live site...");
       await publish();
-      setLogoFeedback("Logo removed.", "ok");
+      setLogoFeedback("Logo removed. Previous marks stay in history.", "ok");
     } else {
-      setLogoFeedback("Logo removed.", "ok");
+      setLogoFeedback("Logo removed. Previous marks stay in history.", "ok");
     }
     window.StudioToast?.success?.("Logo removed");
   }
@@ -10227,6 +10450,16 @@
     document.getElementById("lb-logo-remove")?.addEventListener("click", () => {
       void removeLogoFromSite().catch((e) => {
         setLogoFeedback(e.message || "Could not remove logo", "error");
+      });
+    });
+    document.getElementById("lb-logo-history-row")?.addEventListener("click", (e) => {
+      const btn = e.target?.closest?.("[data-logo-history-url]");
+      if (!btn || btn.disabled || btn.classList.contains("is-current")) return;
+      const url = String(btn.getAttribute("data-logo-history-url") || "").trim();
+      const source = String(btn.getAttribute("data-logo-history-source") || "").trim();
+      if (!url) return;
+      void restoreLogoFromHistory(url, source).catch((err) => {
+        setLogoFeedback(err.message || "Could not restore logo", "error");
       });
     });
   }

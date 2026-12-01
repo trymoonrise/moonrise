@@ -1258,6 +1258,10 @@
       if (reviewCount != null && reviewCount !== "") {
         params.set("reviews", String(reviewCount));
       }
+      const reviewQuote = String(pick.reviewQuote || lead.reviewQuote || "").trim();
+      const imageUrl = String(pick.imageUrl || lead.imageUrl || lead.image_url || "").trim();
+      if (reviewQuote) params.set("reviewQuote", reviewQuote.slice(0, 400));
+      if (imageUrl) params.set("imageUrl", imageUrl.slice(0, 500));
       try {
         const json = JSON.stringify(pick);
         const b64 = btoa(unescape(encodeURIComponent(json)))

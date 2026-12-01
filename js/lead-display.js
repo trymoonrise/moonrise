@@ -759,6 +759,8 @@
         website,
         hours: hours || "",
         description: raw(lead?.description || lead?.about || lead?.reviewQuote),
+        reviewQuote: raw(lead?.reviewQuote || lead?.review_quote),
+        imageUrl: raw(lead?.imageUrl || lead?.image_url || lead?.profileImage),
         rating: lead?.rating != null ? lead.rating : "",
         reviewCount: lead?.reviewCount != null ? lead.reviewCount : "",
         price: global.LeadDisplay.priceTierFromReviewCount(lead?.reviewCount),

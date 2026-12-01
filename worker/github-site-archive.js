@@ -149,10 +149,21 @@ function buildArchiveFiles(project, { reason, slug } = {}) {
     for (const [rawPath, content] of Object.entries(siteFiles)) {
       const path = normalizeSitePath(rawPath);
       if (!path || path === "index.html" || path === "README.md" || path === "moonrise.json") continue;
-      if (typeof content !== "string") continue;
       // Skip non-text blobs / huge paths
-      if (!/\.(html?|css|js|mjs|json|svg|txt|md)$/i.test(path)) continue;
-      files.set(path, content);
+      if (!/\.(html?|css|js|mjs|json|svg|txt|md|webmanifest)$/i.test(path)) continue;
+      if (typeof content === "string") {
+        files.set(path, content);
+        continue;
+      }
+      if (
+        content &&
+        typeof content === "object" &&
+        typeof content.content === "string" &&
+        content.encoding !== "base64" &&
+        !content.binary
+      ) {
+        files.set(path, content.content);
+      }
     }
   }
 

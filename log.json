@@ -3,6 +3,27 @@
   "product": "Moonrise",
   "updates": [
     {
+      "version": "3.2.5",
+      "date": "2026-12-01",
+      "title": "Template-fill generation from live GitHub brochure",
+      "sections": [
+        {
+          "heading": "Studio",
+          "added": [
+            "Generate loading shows short steps (loading template, gathering reviews, filling site) on the slim progress bar.",
+            "Finder and Maps intake pass hours, rating, review quote, and photo URL into generate so sites personalize from real lead facts."
+          ]
+        },
+        {
+          "heading": "Worker",
+          "added": [
+            "Website generation fetches the latest moonrise-template from GitHub, writes copy JSON, fills site-data, and saves the full file tree for publish.",
+            "Publish deploys the filled template CSS, JS, and assets with the page instead of a single orphan HTML file."
+          ]
+        }
+      ]
+    },
+    {
       "version": "3.2.4",
       "date": "2026-12-01",
       "title": "Discovery widget for SEO, GEO, and AI exposure",
