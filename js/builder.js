@@ -9227,12 +9227,23 @@
     }
   }
 
+  function widgetAnnounce(msg, kind) {
+    const text = String(msg || "").trim();
+    if (!text) return;
+    if (kind === "error") window.StudioToast?.error?.(text);
+    else if (kind === "ok") window.StudioToast?.success?.(text);
+    else window.StudioToast?.info?.(text);
+  }
+
+  function clearWidgetHint(el) {
+    if (!el) return;
+    el.textContent = "";
+    el.classList.remove("is-error", "is-ok");
+  }
+
   function setContactFormFeedback(msg, kind) {
-    const hint = document.getElementById("lb-contact-form-hint");
-    if (!hint) return;
-    hint.textContent = msg || "";
-    hint.classList.toggle("is-error", kind === "error");
-    hint.classList.toggle("is-ok", kind === "ok");
+    clearWidgetHint(document.getElementById("lb-contact-form-hint"));
+    widgetAnnounce(msg, kind);
   }
 
   function setContactFormExpanded(expanded, { animate = true } = {}) {
@@ -9319,7 +9330,7 @@
       state.project = { ...(state.project || {}), business_context: ctx };
       syncContactFormWidgetUi();
       syncWatermarkWidgetUi();
-      setContactFormFeedback("Saved locally. Publish to activate on the live site.");
+      setContactFormFeedback("Saved locally. Publish to activate on the live site.", "ok");
       return;
     }
 
@@ -9339,20 +9350,14 @@
 
       const live = liveSiteUrl();
       if (live && enabled) {
-        setContactFormFeedback("Applying on your live site...");
+        setContactFormFeedback("");
         if (saveBtn) saveBtn.textContent = "Updating live site...";
         await publish();
-        setContactFormFeedback(
-          "Live. Use Send test email, or submit the form on your live site.",
-          "ok"
-        );
-        window.StudioToast?.success?.("Contact form is live");
+        setContactFormFeedback("Contact form is live", "ok");
       } else if (live && !enabled) {
-        setContactFormFeedback("Saved. Click Update in the top bar to remove it from the live site.");
-        window.StudioToast?.success?.("Contact form saved - click Update to apply");
+        setContactFormFeedback("Contact form saved - click Update to apply", "ok");
       } else {
-        setContactFormFeedback("Saved. Publish your site to activate the form.", "ok");
-        window.StudioToast?.success?.("Contact form saved");
+        setContactFormFeedback("Contact form saved. Publish to activate.", "ok");
       }
     } catch (e) {
       setContactFormFeedback(e.message || "Could not save contact form settings", "error");
@@ -9387,7 +9392,7 @@
         testBtn.disabled = true;
         testBtn.textContent = "Sending...";
       }
-      setContactFormFeedback("Sending test email to " + email + "...");
+      setContactFormFeedback("");
       // Ensure latest email is persisted before the public submit reads it.
       if (email !== cfg.notificationEmail) {
         await persistProjectPatch({
@@ -9410,11 +9415,9 @@
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Test email failed");
-      setContactFormFeedback("Test sent to " + email + ". Check inbox and spam.", "ok");
-      window.StudioToast?.success?.("Test email sent");
+      setContactFormFeedback("Test email sent to " + email, "ok");
     } catch (e) {
       setContactFormFeedback(e.message || "Could not send test email", "error");
-      window.StudioToast?.error?.(e.message || "Could not send test email");
     } finally {
       if (testBtn) {
         testBtn.disabled = false;
@@ -9462,11 +9465,8 @@
   }
 
   function setSiteFeatureHint(id, msg, kind) {
-    const hint = document.getElementById("lb-feature-" + id + "-hint");
-    if (!hint) return;
-    hint.textContent = msg || "";
-    hint.classList.toggle("is-error", kind === "error");
-    hint.classList.toggle("is-ok", kind === "ok");
+    clearWidgetHint(document.getElementById("lb-feature-" + id + "-hint"));
+    widgetAnnounce(msg, kind);
   }
 
   function readAllSiteFeaturesFromDom() {
@@ -9613,7 +9613,7 @@
     syncPublishLiveUi();
 
     if (!state.projectId) {
-      setSiteFeatureHint(id, "Saved in this preview. Publish to put it on the live site.", "ok");
+      setSiteFeatureHint(id, feature.title + " saved in preview. Publish when ready.", "ok");
       return;
     }
 
@@ -9627,32 +9627,30 @@
       if (!validate) return;
       syncPublishLiveUi();
       if (liveSiteUrl() && (changed || hasUnpublishedChanges())) {
-        setSiteFeatureHint(id, "Updating the live site...");
+        setSiteFeatureHint(id, "");
         if (saveBtn) saveBtn.textContent = "Updating live site...";
         const published = await publishLiveUpdate();
         if (!published) {
           setSiteFeatureHint(
             id,
-            "Saved in the preview. The live site did not update. Agree to the payment policy, then click Update.",
+            "Saved in preview. Agree to the payment policy, then click Update.",
             "error"
           );
           return;
         }
         setSiteFeatureHint(
           id,
-          values.enabled ? "Live. This feature is on the site." : "Live. This feature was removed from the site.",
+          values.enabled ? feature.title + " is live" : feature.title + " removed from the live site",
           "ok"
         );
-        window.StudioToast?.success?.(feature.title + " is live");
       } else if (liveSiteUrl()) {
         setSiteFeatureHint(
           id,
-          values.enabled ? "Already on the live site." : "Already off on the live site.",
+          values.enabled ? feature.title + " is already live" : feature.title + " is already off",
           "ok"
         );
       } else {
-        setSiteFeatureHint(id, "Saved in the preview. Publish when you are ready.", "ok");
-        window.StudioToast?.success?.(feature.title + " saved");
+        setSiteFeatureHint(id, feature.title + " saved. Publish when ready.", "ok");
       }
     } catch (e) {
       setSiteFeatureHint(id, e.message || "Could not save", "error");
@@ -9690,11 +9688,8 @@
   }
 
   function setDiscoveryFeedback(msg, kind) {
-    const hint = document.getElementById("lb-discovery-feedback");
-    if (!hint) return;
-    hint.textContent = msg || "";
-    hint.classList.toggle("is-error", kind === "error");
-    hint.classList.toggle("is-ok", kind === "ok");
+    clearWidgetHint(document.getElementById("lb-discovery-feedback"));
+    widgetAnnounce(msg, kind);
   }
 
   function setDiscoveryExpanded(expanded, { animate = true } = {}) {
@@ -9770,8 +9765,9 @@
       syncDiscoveryWidgetUi();
       setDiscoveryFeedback(
         enabled
-          ? "Saved locally. Publish to expose the site on the internet."
-          : "Saved locally. Publish to keep the site hidden from search and AI."
+          ? "Discovery saved. Publish to expose the site."
+          : "Discovery saved. Publish to keep the site hidden.",
+        "ok"
       );
       return;
     }
@@ -9788,24 +9784,17 @@
 
       const live = liveSiteUrl();
       if (live) {
-        setDiscoveryFeedback("Applying on your live site...");
+        setDiscoveryFeedback("");
         if (saveBtn) saveBtn.textContent = "Updating live site...";
         await publish();
-        setDiscoveryFeedback(
-          enabled
-            ? "Live. The site can market itself with SEO, GEO, and AI exposure."
-            : "Live. Indexing and discovery files are blocked on the published site.",
-          "ok"
-        );
-        window.StudioToast?.success?.(enabled ? "Discovery is live" : "Discovery turned off");
+        setDiscoveryFeedback(enabled ? "Discovery is live" : "Discovery turned off", "ok");
       } else {
         setDiscoveryFeedback(
           enabled
-            ? "Saved. Publish your site to expose it on the internet."
-            : "Saved. Publish to keep the site hidden from search and AI.",
+            ? "Discovery saved. Publish to expose the site."
+            : "Discovery saved. Publish to keep the site hidden.",
           "ok"
         );
-        window.StudioToast?.success?.("Discovery settings saved");
       }
     } catch (e) {
       setDiscoveryFeedback(e.message || "Could not save discovery settings", "error");
@@ -9822,11 +9811,11 @@
     clearDiscoveryScanResults();
     setDiscoveryFeedback("");
     if (!state.projectId) {
-      window.StudioToast?.info?.("Generate and publish a site first.");
+      setDiscoveryFeedback("Generate and publish a site first.");
       return;
     }
     if (!liveSiteUrl()) {
-      window.StudioToast?.info?.("Publish the site first so there is a live URL to scan.");
+      setDiscoveryFeedback("Publish the site first so there is a live URL to scan.");
       return;
     }
     try {
@@ -9834,11 +9823,10 @@
         scanBtn.disabled = true;
         scanBtn.textContent = "Scanning...";
       }
-      setDiscoveryFeedback("Scanning the live site for SEO, GEO, and AI exposure...");
+      setDiscoveryFeedback("");
       const data = await workerPost("/discovery-scan", { projectId: state.projectId });
       if (data?.error && !(Array.isArray(data.checks) && data.checks.length)) {
-        setDiscoveryFeedback("");
-        window.StudioToast?.info?.(data.error);
+        setDiscoveryFeedback(data.error);
         return;
       }
       renderDiscoveryScanResults(data);
@@ -9846,7 +9834,7 @@
       const total = Number(data?.total || 0);
       if (data?.ok) {
         setDiscoveryFeedback(
-          "Scan complete: " + passed + "/" + total + " exposure checks passed on " + (data.url || "the live site") + ".",
+          "Scan complete: " + passed + "/" + total + " exposure checks passed.",
           "ok"
         );
       } else {
@@ -9855,7 +9843,7 @@
             passed +
             "/" +
             total +
-            " exposure checks passed. Turn Discovery on and Update if you want the site to market itself.",
+            " exposure checks passed. Turn Discovery on and Update to expose the site.",
           passed > 0 ? undefined : "error"
         );
       }
@@ -9960,11 +9948,8 @@
   }
 
   function setLogoFeedback(msg, kind) {
-    const el = document.getElementById("lb-logo-feedback");
-    if (!el) return;
-    el.textContent = msg || "";
-    el.classList.toggle("is-error", kind === "error");
-    el.classList.toggle("is-ok", kind === "ok");
+    clearWidgetHint(document.getElementById("lb-logo-feedback"));
+    widgetAnnounce(msg, kind);
   }
 
   function setLogoExpanded(expanded, { animate = true } = {}) {
@@ -10230,14 +10215,10 @@
     setPublishEnabled();
     syncLogoWidgetUi();
     if (publishLive && liveSiteUrl()) {
-      setLogoFeedback("Applying on your live site...");
+      setLogoFeedback("");
       await publish();
-      setLogoFeedback("");
-      window.StudioToast?.success?.("Logo applied");
-    } else {
-      setLogoFeedback("");
-      window.StudioToast?.success?.("Logo applied");
     }
+    setLogoFeedback("Logo applied", "ok");
   }
 
   async function restoreLogoFromHistory(url, source) {
@@ -10248,7 +10229,7 @@
       setLogoFeedback("That logo is already current.", "ok");
       return;
     }
-    setLogoFeedback("Restoring previous logo...");
+    setLogoFeedback("");
     const enabledEl = document.getElementById("lb-logo-enabled");
     if (enabledEl) enabledEl.checked = true;
     await applyLogoToSite(nextUrl, {
@@ -10296,13 +10277,10 @@
     setPublishEnabled();
     syncLogoWidgetUi();
     if (publishLive && liveSiteUrl()) {
-      setLogoFeedback("Removing from your live site...");
+      setLogoFeedback("");
       await publish();
-      setLogoFeedback("Logo removed. Previous marks stay in history.", "ok");
-    } else {
-      setLogoFeedback("Logo removed. Previous marks stay in history.", "ok");
     }
-    window.StudioToast?.success?.("Logo removed");
+    setLogoFeedback("Logo removed", "ok");
   }
 
   async function setLogoEnabledFromToggle(enabled) {
@@ -10356,10 +10334,10 @@
       setPublishEnabled();
       syncLogoWidgetUi();
       if (liveSiteUrl()) {
-        setLogoFeedback("Updating live site...");
+        setLogoFeedback("");
         await publish();
       }
-      setLogoFeedback("Logo turned off. Toggle on to reapply.", "ok");
+      setLogoFeedback("Logo turned off", "ok");
     } catch (e) {
       setLogoFeedback(e.message || "Could not update logo", "error");
       const enabledEl = document.getElementById("lb-logo-enabled");
@@ -10377,14 +10355,13 @@
     const uploadBtn = document.getElementById("lb-logo-upload");
     try {
       if (uploadBtn) uploadBtn.disabled = true;
-      setLogoFeedback("Uploading...");
+      setLogoFeedback("");
       const url = await uploadSiteImage(file);
       const enabledEl = document.getElementById("lb-logo-enabled");
       if (enabledEl) enabledEl.checked = true;
       await applyLogoToSite(url, { source: "upload", enabled: true });
     } catch (e) {
       setLogoFeedback(e.message || "Upload failed", "error");
-      window.StudioToast?.error?.(e.message || "Upload failed");
     } finally {
       if (uploadBtn) uploadBtn.disabled = false;
       const input = document.getElementById("lb-logo-file");
@@ -10407,7 +10384,7 @@
         genBtn.textContent = "Generating...";
       }
       if (createBtn) createBtn.disabled = true;
-      setLogoFeedback(createNew ? "Creating a new logo..." : "Generating logo...");
+      setLogoFeedback("");
       const data = await workerPost("/generate-logo", {
         projectId: state.projectId,
         prompt,
@@ -10419,7 +10396,6 @@
       await applyLogoToSite(url, { source: "generated", enabled: true });
     } catch (e) {
       setLogoFeedback(e.message || "Could not generate logo", "error");
-      window.StudioToast?.error?.(e.message || "Could not generate logo");
     } finally {
       if (genBtn) {
         genBtn.disabled = false;
@@ -10509,11 +10485,8 @@
   }
 
   function setWatermarkFeedback(msg, kind) {
-    const el = document.getElementById("lb-watermark-feedback");
-    if (!el) return;
-    el.textContent = msg || "";
-    el.classList.toggle("is-error", kind === "error");
-    el.classList.toggle("is-ok", kind === "ok");
+    clearWidgetHint(document.getElementById("lb-watermark-feedback"));
+    widgetAnnounce(msg, kind);
   }
 
   async function saveWatermarkFromSettings() {
@@ -10537,11 +10510,9 @@
       });
       syncWatermarkWidgetUi();
       refreshWatermark();
-      setWatermarkFeedback(enabled ? "Watermark enabled." : "Watermark turned off.", "ok");
-      window.StudioToast?.success?.(enabled ? "Watermark on" : "Watermark off");
+      setWatermarkFeedback(enabled ? "Watermark on" : "Watermark off", "ok");
     } catch (e) {
       setWatermarkFeedback(e?.message || "Could not save watermark setting.", "error");
-      window.StudioToast?.error?.(e?.message || "Could not save watermark setting.");
     } finally {
       if (saveBtn) saveBtn.disabled = false;
     }

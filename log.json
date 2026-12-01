@@ -3,6 +3,19 @@
   "product": "Moonrise",
   "updates": [
     {
+      "version": "3.2.6",
+      "date": "2026-12-01",
+      "title": "Editor widget status moves to toast announcements",
+      "sections": [
+        {
+          "heading": "Studio",
+          "added": [
+            "Logo, Discovery, Contact Form, site feature, and Watermark status lines now show as StudioToast announcements instead of little hint text under each widget."
+          ]
+        }
+      ]
+    },
+    {
       "version": "3.2.5",
       "date": "2026-12-01",
       "title": "Template-fill generation from live GitHub brochure",
