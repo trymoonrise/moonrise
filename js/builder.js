@@ -3881,6 +3881,88 @@
     return out;
   }
 
+  function previewResolveMediaDataUrl(rawHref, files, fromPath) {
+    const href = String(rawHref || "").trim();
+    if (!href || /^(https?:|data:|blob:|#|mailto:|tel:|javascript:)/i.test(href)) return "";
+    const clean = href.split("?")[0].split("#")[0].replace(/^\.\//, "").replace(/^\//, "");
+    if (!clean) return "";
+    const resolved = fromPath ? resolveSiteRelativePath(fromPath, clean) : clean;
+    const entry = siteFileEntry(files, resolved) || siteFileEntry(files, clean);
+    if (!entry) return "";
+    return siteFileToDataUrl(resolved || clean, entry);
+  }
+
+  /**
+   * Opaque srcdoc cannot load relative assets/*. Rewrite media + icons to data: URLs,
+   * and drop dead empty image tags (broken logo marks beside the wordmark).
+   */
+  function rewritePreviewHtmlMedia(html, files) {
+    if (!files || typeof files !== "object") return String(html || "");
+    let out = String(html || "");
+
+    // Remove imgs with no usable src (broken icon next to text logo).
+    out = out.replace(/<img\b([^>]*)>/gi, (full, attrs) => {
+      const srcMatch = attrs.match(/\bsrc\s*=\s*(["'])([\s\S]*?)\1/i);
+      const src = srcMatch ? String(srcMatch[2] || "").trim() : "";
+      if (!src || src === "#" || /^javascript:/i.test(src)) return "";
+      return full;
+    });
+
+    const rewriteAttr = (attrName) => {
+      const re = new RegExp(
+        `(\\s${attrName}\\s*=\\s*)(["'])(?!https?:|data:|blob:)([^"']+)\\2`,
+        "gi"
+      );
+      out = out.replace(re, (full, lead, quote, raw) => {
+        const dataUrl = previewResolveMediaDataUrl(raw, files, "index.html");
+        if (!dataUrl) return full;
+        return lead + quote + dataUrl.replace(/"/g, "%22") + quote;
+      });
+    };
+
+    rewriteAttr("src");
+    rewriteAttr("poster");
+    rewriteAttr("data-src");
+
+    // srcset: rewrite each relative candidate.
+    out = out.replace(/\bsrcset\s*=\s*(["'])([\s\S]*?)\1/gi, (full, quote, value) => {
+      const parts = String(value || "")
+        .split(",")
+        .map((part) => part.trim())
+        .filter(Boolean);
+      if (!parts.length) return full;
+      let changed = false;
+      const next = parts.map((part) => {
+        const m = part.match(/^(\S+)(\s+.*)?$/);
+        if (!m) return part;
+        const url = m[1];
+        const desc = m[2] || "";
+        if (/^(https?:|data:|blob:)/i.test(url)) return part;
+        const dataUrl = previewResolveMediaDataUrl(url, files, "index.html");
+        if (!dataUrl) return part;
+        changed = true;
+        return dataUrl.replace(/"/g, "%22") + desc;
+      });
+      if (!changed) return full;
+      return "srcset=" + quote + next.join(", ") + quote;
+    });
+
+    // Favicon / apple-touch / image preload links.
+    out = out.replace(/<link\b([^>]*)>/gi, (full, attrs) => {
+      if (!/\brel\s*=\s*["'][^"']*\b(icon|apple-touch-icon|shortcut icon)\b/i.test(attrs) &&
+          !(/\brel\s*=\s*["']preload["']/i.test(attrs) && /\bas\s*=\s*["']image["']/i.test(attrs))) {
+        return full;
+      }
+      return full.replace(/\bhref\s*=\s*(["'])(?!https?:|data:|blob:)([^"']+)\1/i, (m, q, raw) => {
+        const dataUrl = previewResolveMediaDataUrl(raw, files, "index.html");
+        if (!dataUrl) return m;
+        return "href=" + q + dataUrl.replace(/"/g, "%22") + q;
+      });
+    });
+
+    return out;
+  }
+
   /**
    * Preview iframe is sandboxed WITHOUT allow-same-origin, so parent blob: URLs cannot load.
    * Inline CSS (with data: fonts/images) and point module scripts at nested data: URLs.
@@ -3897,7 +3979,6 @@
       const text = siteFileText(entry);
       if (text) textFiles[key] = text;
     }
-    if (!Object.keys(textFiles).length) return html;
 
     const cssByPath = {};
     const moduleUrlCache = {};
@@ -3910,6 +3991,8 @@
     }
 
     let out = String(html || "");
+    out = rewritePreviewHtmlMedia(out, files);
+
     // Skip re-inlining when the saved HTML already carries preview/server styles.
     const alreadyInlined =
       /data-ms-preview-css=|data-ms-inline=|data-ms-inline-bundle=/i.test(out) &&
@@ -3917,7 +4000,7 @@
         out
       );
 
-    if (!alreadyInlined) {
+    if (Object.keys(cssByPath).length && !alreadyInlined) {
       const replaceStylesheetLink = (full, href) => {
         const path = String(href || "")
           .replace(/^\.\//, "")
@@ -3964,20 +4047,22 @@
     // Drop any prior importmap — nested data: module URLs do not need one, and stale maps break boots.
     out = out.replace(/<script\b[^>]*type=["']importmap["'][^>]*>[\s\S]*?<\/script>/gi, "");
 
-    out = out.replace(
-      /(<script\b[^>]*\bsrc=["'])([^"']+)(["'][^>]*>\s*<\/script>)/gi,
-      (full, pre, src, post) => {
-        const path = String(src || "")
-          .replace(/^\.\//, "")
-          .replace(/^\//, "")
-          .split("?")[0];
-        if (!path || /^(https?:|data:|blob:)/i.test(path)) return full;
-        if (!textFiles[path]) return full;
-        const dataUrl = buildPreviewModuleDataUrl(path, textFiles, moduleUrlCache, new Set());
-        if (!dataUrl) return full;
-        return `${pre}${dataUrl}${post}`;
-      }
-    );
+    if (Object.keys(textFiles).length) {
+      out = out.replace(
+        /(<script\b[^>]*\bsrc=["'])([^"']+)(["'][^>]*>\s*<\/script>)/gi,
+        (full, pre, src, post) => {
+          const path = String(src || "")
+            .replace(/^\.\//, "")
+            .replace(/^\//, "")
+            .split("?")[0];
+          if (!path || /^(https?:|data:|blob:)/i.test(path)) return full;
+          if (!textFiles[path]) return full;
+          const dataUrl = buildPreviewModuleDataUrl(path, textFiles, moduleUrlCache, new Set());
+          if (!dataUrl) return full;
+          return `${pre}${dataUrl}${post}`;
+        }
+      );
+    }
 
     out = normalizePreviewInPageLinks(out);
     out = injectPreviewMenuCssFix(out);
@@ -5824,6 +5909,10 @@
       .replace(/<!--\s*(?:moonrise|site):watermark\s*-->/gi, "")
       .replace(
         /<!--\s*(?:moonrise|site):site-features\s*-->[\s\S]*?<!--\s*\/(?:moonrise|site):site-features\s*-->/gi,
+        ""
+      )
+      .replace(
+        /<!--\s*(?:moonrise|site):footer-social\s*-->[\s\S]*?<!--\s*\/(?:moonrise|site):footer-social\s*-->/gi,
         ""
       );
   }
@@ -10727,14 +10816,25 @@
           el.remove();
           return;
         }
-        const prev = el.getAttribute("data-moonrise-logo-prev");
-        if (prev) el.setAttribute("src", prev);
-        else el.removeAttribute("src");
-        el.removeAttribute("data-moonrise-logo");
-        el.removeAttribute("data-moonrise-logo-prev");
+        const prev = String(el.getAttribute("data-moonrise-logo-prev") || "").trim();
+        // Never leave an empty/broken src beside the wordmark.
+        if (prev && /^(https?:|data:)/i.test(prev)) {
+          el.setAttribute("src", prev);
+          el.removeAttribute("data-moonrise-logo");
+          el.removeAttribute("data-moonrise-logo-prev");
+          return;
+        }
+        el.remove();
         return;
       }
       el.remove();
+    });
+    // Sweep any leftover empty logo-looking imgs (toggle off / bad restore).
+    doc.querySelectorAll("img").forEach((img) => {
+      const src = String(img.getAttribute("src") || "").trim();
+      if (src && src !== "#" && !/^javascript:/i.test(src)) return;
+      if (!looksLikeLogoImg(img)) return;
+      img.remove();
     });
     return "<!DOCTYPE html>\n" + doc.documentElement.outerHTML;
   }

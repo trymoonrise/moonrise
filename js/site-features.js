@@ -10,6 +10,8 @@
 })(function siteFeaturesFactory() {
   const BLOCK_RE =
     /<!--\s*(?:moonrise|site):site-features\s*-->[\s\S]*?<!--\s*\/(?:moonrise|site):site-features\s*-->/gi;
+  const FOOTER_SOCIAL_RE =
+    /<!--\s*(?:moonrise|site):footer-social\s*-->[\s\S]*?<!--\s*\/(?:moonrise|site):footer-social\s*-->/gi;
 
   const ICONS = {
     booking:
@@ -557,8 +559,8 @@
   function actionLink(href, label, ghost) {
     const external = !isAppLink(href);
     return (
-      '<a class="' +
-      (ghost ? "mr-ghost" : "mr-solid") +
+      '<a class="btn' +
+      (ghost ? "" : " btn-primary") +
       '" href="' +
       escapeHtml(href) +
       '"' +
@@ -579,6 +581,30 @@
       escapeHtml(src) +
       '" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe></div>'
     );
+  }
+
+  function mapsEmbedSrc(values) {
+    const feature = featureById("maps");
+    if (!feature || !values || !values.enabled) return "";
+    const active = selectedProviders(feature, values);
+    const primary = active.find((item) => item.primary) || active[0];
+    if (!primary) return "";
+    const embed = providerEmbed(primary, values.providers[primary.id].value);
+    const match = embed && embed.match(/\bsrc=["']([^"']+)["']/i);
+    return match ? match[1] : "";
+  }
+
+  function socialLinks(config) {
+    const feature = featureById("social");
+    const values = config && config.social;
+    if (!feature || !values || !values.enabled) return [];
+    return selectedProviders(feature, values)
+      .map((item) => {
+        const href = providerHref(item, values.providers[item.id].value);
+        if (!href) return null;
+        return { id: item.id, label: item.label, href: href };
+      })
+      .filter(Boolean);
   }
 
   function hostIs(href, pattern) {
@@ -636,7 +662,7 @@
         '<label>Name<input name="name" autocomplete="name" required></label>' +
         '<label>Email<input name="email" type="email" autocomplete="email" required></label>' +
         '<label>Project<textarea name="message" required></textarea></label>' +
-        '<button type="submit">Send</button></form>'
+        '<button class="btn btn-primary" type="submit">Send</button></form>'
       );
     }
     if (item.kind === "google-map") {
@@ -679,18 +705,6 @@
     return item.label;
   }
 
-  function card(title, body, extra) {
-    const bodyHtml = body ? "<p>" + escapeHtml(body).replace(/\n/g, "<br>") + "</p>" : "";
-    return (
-      '<article class="mr-feature"><h2>' +
-      escapeHtml(title) +
-      "</h2>" +
-      bodyHtml +
-      (extra || "") +
-      "</article>"
-    );
-  }
-
   function renderFeature(feature, values) {
     const active = selectedProviders(feature, values);
     if (!active.length) return "";
@@ -709,60 +723,84 @@
       })
       .filter(Boolean)
       .join("");
-    return card(feature.siteTitle, values.note, embed + (links ? '<div class="mr-actions">' + links + "</div>" : ""));
+    const noteHtml = values.note
+      ? '<p class="moonrise-feature-note">' + escapeHtml(values.note).replace(/\n/g, "<br>") + "</p>"
+      : "";
+    const actions = links ? '<div class="mr-actions">' + links + "</div>" : "";
+    return (
+      '<section class="moonrise-feature-section" id="' +
+      escapeHtml(feature.id) +
+      '"><div class="container"><h2>' +
+      escapeHtml(feature.siteTitle) +
+      "</h2>" +
+      noteHtml +
+      embed +
+      actions +
+      "</div></section>"
+    );
   }
 
   function featureStyles() {
     return (
-      "<style>" +
-      "#site-connected-services{box-sizing:border-box;clear:both;position:relative;margin:0;padding:clamp(2.5rem,6vw,4.5rem) clamp(1rem,4vw,1.5rem);color:var(--ink,inherit);background:transparent;font-family:inherit;line-height:1.5;text-align:start;overflow:visible!important;overflow-wrap:anywhere}" +
-      "#site-connected-services *,#site-connected-services *::before,#site-connected-services *::after{box-sizing:border-box}" +
-      "#site-connected-services .mr-features-inner{max-width:min(1080px,100%);margin:0 auto;display:grid;gap:1rem}" +
-      "#site-connected-services .mr-feature{margin:0;border:1px solid var(--border,rgba(127,127,127,.35));border-radius:var(--radius-lg,16px);padding:1.2rem 1.3rem;background:var(--surface,transparent);color:inherit;box-shadow:none}" +
-      "#site-connected-services h2{margin:0 0 .35rem;font-family:inherit;font-size:clamp(1.25rem,2vw,1.6rem);font-weight:680;line-height:1.2;letter-spacing:inherit;color:var(--ink,inherit)}" +
-      "#site-connected-services p{margin:.35rem 0 0;font-size:1rem;line-height:1.5;color:var(--muted,inherit)}" +
-      "#site-connected-services .mr-actions{display:flex;flex-wrap:wrap;gap:.55rem;margin-top:.95rem}" +
-      "#site-connected-services a.mr-solid,#site-connected-services a.mr-ghost,#site-connected-services .mr-form button{display:inline-flex!important;align-items:center;justify-content:center;width:auto!important;max-width:100%;min-height:44px;margin:0;padding:.65rem 1.1rem;border-radius:var(--radius-md,12px);text-decoration:none!important;font-family:inherit;font-size:1rem;font-weight:650;line-height:1.2;cursor:pointer;box-shadow:none}" +
-      "#site-connected-services a.mr-solid,#site-connected-services .mr-form button{background:var(--accent,#111)!important;color:var(--bg,#fff)!important;border:0!important}" +
-      "#site-connected-services a.mr-ghost{background:transparent!important;color:var(--ink,inherit)!important;border:1px solid var(--border,rgba(127,127,127,.45))!important}" +
-      "#site-connected-services a:focus-visible,#site-connected-services button:focus-visible,#site-connected-services input:focus-visible,#site-connected-services textarea:focus-visible{outline:2px solid var(--accent,currentColor);outline-offset:2px}" +
-      "#site-connected-services .mr-map,#site-connected-services .mr-embed{margin-top:.85rem;border-radius:var(--radius-md,12px);overflow:hidden;background:var(--surface,transparent)}" +
-      "#site-connected-services .mr-map{aspect-ratio:16/9}" +
-      "#site-connected-services .mr-embed{min-height:420px}" +
-      "#site-connected-services iframe{display:block!important;width:100%!important;max-width:100%!important;border:0!important;background:transparent}" +
-      "#site-connected-services .mr-map iframe{height:100%!important;min-height:220px!important}" +
-      "#site-connected-services .mr-embed iframe{height:480px!important;min-height:360px!important}" +
-      "#site-connected-services .mr-form{display:grid;gap:.65rem;margin-top:.85rem}" +
-      "#site-connected-services .mr-form label{display:grid;gap:.3rem;margin:0;font-size:.95rem;font-weight:600;color:var(--ink,inherit)}" +
-      "#site-connected-services .mr-form input,#site-connected-services .mr-form textarea{width:100%!important;max-width:100%;min-height:44px;margin:0;padding:.6rem .75rem;border-radius:var(--radius-sm,10px);border:1px solid var(--border,rgba(127,127,127,.45))!important;background:var(--bg,transparent)!important;color:var(--ink,inherit)!important;font:inherit;box-shadow:none}" +
-      "#site-connected-services .mr-form textarea{min-height:110px;resize:vertical}" +
-      "@media (min-width:800px){#site-connected-services .mr-features-inner{grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}#site-connected-services .mr-feature:has(.mr-embed),#site-connected-services .mr-feature:has(.mr-map),#site-connected-services .mr-feature:has(.mr-form){grid-column:1/-1}}" +
-      "@media (max-width:700px){#site-connected-services .mr-embed iframe{height:70vh!important;min-height:360px!important}}" +
-      "@media (prefers-reduced-motion:reduce){#site-connected-services *{transition:none!important;animation:none!important}}" +
+      "<style id=\"moonrise-feature-style\">" +
+      ".moonrise-feature-section{box-sizing:border-box;clear:both;position:relative;margin:0;padding:var(--section-pad-y,clamp(4.5rem,10vw,7.5rem)) 0;color:var(--color-text,var(--ink,inherit));background:transparent;font-family:var(--font-sans,inherit);line-height:1.5;text-align:start;overflow:visible!important;overflow-wrap:anywhere}" +
+      ".moonrise-feature-section *,.moonrise-feature-section *::before,.moonrise-feature-section *::after{box-sizing:border-box}" +
+      ".moonrise-feature-section .container{width:min(100% - 2 * var(--section-pad-x,clamp(1.25rem,4vw,2rem)),var(--max-width,1120px));margin-inline:auto}" +
+      ".moonrise-feature-section h2{margin:0 0 .45rem;font-family:inherit;font-size:clamp(1.6rem,3vw,2rem);font-weight:700;line-height:1.15;letter-spacing:-0.03em;color:inherit}" +
+      ".moonrise-feature-section .moonrise-feature-note{margin:.35rem 0 0;max-width:48ch;font-size:1rem;line-height:1.5;color:var(--color-text-muted,var(--muted,inherit))}" +
+      ".moonrise-feature-section .mr-actions{display:flex;flex-wrap:wrap;gap:.65rem;margin-top:1.1rem}" +
+      ".moonrise-feature-section a.btn,.moonrise-feature-section .mr-form button{display:inline-flex!important;align-items:center;justify-content:center;width:auto!important;max-width:100%;min-height:2.85rem;margin:0;padding:.75rem 1.25rem;border-radius:var(--radius-pill,999px);text-decoration:none!important;font-family:inherit;font-size:1rem;font-weight:650;line-height:1.2;cursor:pointer;box-shadow:none;border:1px solid var(--color-border,var(--border,rgba(10,10,10,.16)));background:transparent;color:inherit}" +
+      ".moonrise-feature-section a.btn.btn-primary,.moonrise-feature-section .mr-form button.btn-primary,.moonrise-feature-section .mr-form button[type=submit]{background:var(--color-primary,var(--accent,#111))!important;color:var(--color-white,var(--bg,#fff))!important;border-color:transparent!important}" +
+      ".moonrise-feature-section a:focus-visible,.moonrise-feature-section button:focus-visible,.moonrise-feature-section input:focus-visible,.moonrise-feature-section textarea:focus-visible{outline:2px solid var(--color-primary,var(--accent,currentColor));outline-offset:2px}" +
+      ".moonrise-feature-section .mr-map,.moonrise-feature-section .mr-embed{margin-top:1rem;border-radius:var(--radius-md,12px);overflow:hidden;background:var(--color-primary-soft,var(--surface,transparent))}" +
+      ".moonrise-feature-section .mr-map{aspect-ratio:16/9}" +
+      ".moonrise-feature-section .mr-embed{min-height:420px}" +
+      ".moonrise-feature-section iframe{display:block!important;width:100%!important;max-width:100%!important;border:0!important;background:transparent}" +
+      ".moonrise-feature-section .mr-map iframe{height:100%!important;min-height:220px!important}" +
+      ".moonrise-feature-section .mr-embed iframe{height:480px!important;min-height:360px!important}" +
+      ".moonrise-feature-section .mr-form{display:grid;gap:.65rem;margin-top:1rem;max-width:28rem}" +
+      ".moonrise-feature-section .mr-form label{display:grid;gap:.3rem;margin:0;font-size:.95rem;font-weight:600;color:inherit}" +
+      ".moonrise-feature-section .mr-form input,.moonrise-feature-section .mr-form textarea{width:100%!important;max-width:100%;min-height:44px;margin:0;padding:.6rem .75rem;border-radius:var(--radius-sm,10px);border:1px solid var(--color-border,var(--border,rgba(127,127,127,.45)))!important;background:var(--color-white,var(--bg,transparent))!important;color:inherit!important;font:inherit;box-shadow:none}" +
+      ".moonrise-feature-section .mr-form textarea{min-height:110px;resize:vertical}" +
+      "@media (max-width:700px){.moonrise-feature-section .mr-embed iframe{height:70vh!important;min-height:360px!important}}" +
+      "@media (prefers-reduced-motion:reduce){.moonrise-feature-section *{transition:none!important;animation:none!important}}" +
       "</style>"
     );
   }
 
-  function renderBlocks(config) {
-    const cards = FEATURES.map((feature) => {
+  function renderBlocks(config, options) {
+    const opts = options && typeof options === "object" ? options : {};
+    const sections = FEATURES.map((feature) => {
       const values = config[feature.id];
       if (!values || !values.enabled || !hasContent(feature, values)) return "";
+      if (feature.id === "maps" && opts.hasVisitMap) return "";
+      if (feature.id === "reviews" && opts.hasReviews) return "";
       return renderFeature(feature, values);
     }).filter(Boolean);
-    if (!cards.length) return "";
+    if (!sections.length) return "";
     return (
       "<!-- site:site-features -->\n" +
-      '<section class="mr-features" id="site-connected-services" aria-label="Connected services">' +
       featureStyles() +
-      '<div class="mr-features-inner">' +
-      cards.join("") +
-      "</div></section>\n" +
-      "<!-- /site:site-features -->"
+      sections.join("\n") +
+      "\n<!-- /site:site-features -->"
     );
   }
 
+  function stripFooterSocial(html) {
+    let out = String(html || "").replace(FOOTER_SOCIAL_RE, "");
+    out = out.replace(
+      /<div\b[^>]*\bmoonrise-footer-social\b[^>]*>[\s\S]*?<\/div>\s*/gi,
+      ""
+    );
+    out = out.replace(
+      /<nav\b[^>]*\bmoonrise-footer-social\b[^>]*>[\s\S]*?<\/nav>\s*/gi,
+      ""
+    );
+    return out;
+  }
+
   function stripSiteFeatureBlocks(html) {
-    return String(html || "").replace(BLOCK_RE, "");
+    return stripFooterSocial(String(html || "").replace(BLOCK_RE, ""));
   }
 
   function resolveConfig(config) {
@@ -911,14 +949,86 @@
     return base + block;
   }
 
+  function wireVisitMap(html, config) {
+    const src = mapsEmbedSrc(config && config.maps);
+    if (!src || !/id=["']visit-map-frame["']/i.test(html)) return html;
+    return String(html).replace(/<iframe\b[^>]*id=["']visit-map-frame["'][^>]*>[\s\S]*?<\/iframe>/i, (tag) => {
+      let next = tag;
+      if (/\ssrc=/i.test(next)) {
+        next = next.replace(/\s+src=(["'])[\s\S]*?\1/i, ' src="' + escapeHtml(src) + '"');
+      } else {
+        next = next.replace(/<iframe\b/i, '<iframe src="' + escapeHtml(src) + '"');
+      }
+      return next;
+    });
+  }
+
+  function footerSocialMarkup(links) {
+    const items = links
+      .map(
+        (item) =>
+          "<li><a href=\"" +
+          escapeHtml(item.href) +
+          '" target="_blank" rel="noopener noreferrer">' +
+          escapeHtml(item.label) +
+          "</a></li>"
+      )
+      .join("");
+    return (
+      "<!-- site:footer-social -->\n" +
+      '<div class="moonrise-footer-social"><h3>Follow</h3><ul>' +
+      items +
+      "</ul></div>\n" +
+      "<!-- /site:footer-social -->"
+    );
+  }
+
+  function wireFooterSocial(html, config) {
+    const links = socialLinks(config);
+    let out = stripFooterSocial(html);
+    if (!links.length) return out;
+    const block = footerSocialMarkup(links);
+    if (/\bfooter-grid\b/i.test(out) && /<\/footer>/i.test(out)) {
+      return out.replace(
+        /(<div\b[^>]*\bfooter-grid\b[^>]*>)([\s\S]*?)(<\/div>\s*<\/footer>)/i,
+        function (_full, open, inner, close) {
+          return open + inner + block + close;
+        }
+      );
+    }
+    if (/<\/footer>/i.test(out)) {
+      return out.replace(
+        /<\/footer>/i,
+        "<!-- site:footer-social -->\n" +
+          '<nav class="moonrise-footer-social" aria-label="Social">' +
+          links
+            .map(
+              (item) =>
+                '<a href="' +
+                escapeHtml(item.href) +
+                '" target="_blank" rel="noopener noreferrer">' +
+                escapeHtml(item.label) +
+                "</a>"
+            )
+            .join(" ") +
+          "</nav>\n<!-- /site:footer-social -->\n</footer>"
+      );
+    }
+    return out;
+  }
+
   function applyToHtml(html, config) {
     const resolved = resolveConfig(config);
     let base = stripSiteFeatureBlocks(html);
-    const block = renderBlocks(resolved);
-    if (!block) return base;
     base = wireConnectedActions(base, resolved);
+    base = wireVisitMap(base, resolved);
     base = patchCsp(base, embedHosts(resolved));
-    return insertBlock(base, block);
+    const block = renderBlocks(resolved, {
+      hasVisitMap: /id=["']visit-map-frame["']/i.test(base),
+      hasReviews: /<[^>]*\bid=["']reviews["']/i.test(base),
+    });
+    if (block) base = insertBlock(base, block);
+    return wireFooterSocial(base, resolved);
   }
 
   function formatForPrompt(config) {
@@ -941,9 +1051,9 @@
     return [
       "## Connected services (use these exact destinations)",
       "The creator turned these services on. Point the existing nav, hero, pricing, contact, and footer buttons at the primary URL for that feature.",
-      "Keep those as normal links. Do not add a second booking, payment, map, review, or social section, and do not add iframe or embed code.",
+      "Keep those as normal links. Do not add iframe or embed code for these services.",
       "For Cal.com booking, use a normal Book a meeting link that opens the Cal.com URL in a new page. Do not iframe Cal.com - mobile embeds are too cramped, and the same Cal.com link still tracks appointments on their calendar.",
-      "Publishing inserts one section before the footer. It uses the page :root tokens (--bg, --surface, --ink, --muted, --accent, --border, --radius-md). Leave the footer as a real <footer> element so that section can sit above it.",
+      "Publishing injects brochure-native sections before the footer for enabled services, and a Follow column in the footer when Social is on. Leave the footer as a real <footer> with class site-footer (and footer-grid when present).",
       "Do not invent Calendly, Stripe, PayPal, Typeform, or any other tool that is not listed here.",
       "Do not set iframe { height: auto } or overflow: hidden on html, body, or section.",
       lines.join("\n"),
@@ -1046,5 +1156,6 @@
     editorMarkup,
     featureById,
     safeHref,
+    socialLinks,
   };
 });

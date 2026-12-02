@@ -208,6 +208,16 @@ function localBusiness(ctx, description, image, canonical) {
   const sameAs = [];
   const prior = httpsUrl(ctx && ctx.website);
   if (prior && prior !== canonical && prior !== maps) sameAs.push(prior);
+  const social = ctx && ctx.siteFeatures && ctx.siteFeatures.social;
+  if (social && social.enabled && social.providers && typeof social.providers === "object") {
+    Object.keys(social.providers).forEach((key) => {
+      const row = social.providers[key];
+      if (!row || (row.on !== true && row.enabled !== true)) return;
+      const href = httpsUrl(row.value);
+      if (!href || href === canonical || href === maps || sameAs.indexOf(href) !== -1) return;
+      sameAs.push(href);
+    });
+  }
   if (sameAs.length) node.sameAs = sameAs;
   return node;
 }
@@ -478,6 +488,7 @@ function factsFromProject(project, options) {
     website: stored.website || "",
     canonicalUrl: published,
     logo: logo && logo.url ? logo : null,
+    siteFeatures: stored.siteFeatures && typeof stored.siteFeatures === "object" ? stored.siteFeatures : null,
     discoveryEnabled: isDiscoveryEnabled(stored),
     discovery: {
       enabled: isDiscoveryEnabled(stored),

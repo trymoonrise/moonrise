@@ -227,6 +227,7 @@ const {
   scrubBrokenRelativeHeroSrcset,
   inlineLocalCssOnly,
 } = require("./template-fill");
+const templateSync = require("./template-sync");
 const { enrichBusinessFacts } = require("./site-enrich");
 
 const security = require("./security");
@@ -3959,6 +3960,31 @@ async function generateWithOpenRouter(rawCtx, presetPack, plan, activity) {
   let templatePack = null;
   try {
     templatePack = await githubSiteTemplate.fetchWebsiteTemplate({ force: true });
+    // Partial GitHub fetches used to continue and ship broken previews (no main.js / CSS).
+    const criticalTemplatePaths = [
+      "js/main.js",
+      "js/site-data.js",
+      "css/site.css",
+      "css/header.css",
+      "css/hero.css",
+      "index.html",
+    ];
+    const missingCritical = criticalTemplatePaths.filter((p) => !templatePack.files?.[p]);
+    if (missingCritical.length) {
+      const fetchHint = Array.isArray(templatePack.fetchErrors)
+        ? templatePack.fetchErrors.slice(0, 3).join("; ")
+        : "";
+      throw new Error(
+        `Template incomplete (missing ${missingCritical.join(", ")})` +
+          (fetchHint ? `: ${fetchHint}` : "")
+      );
+    }
+    if (Array.isArray(templatePack.fetchErrors) && templatePack.fetchErrors.length) {
+      console.warn(
+        "Template fetch had non-fatal gaps:",
+        templatePack.fetchErrors.slice(0, 8).join("; ")
+      );
+    }
   } catch (err) {
     console.warn("GitHub template fetch failed, using Craft shell fallback:", err.message);
     if (activity) await activity.thought("Template unavailable — using emergency layout");
@@ -4029,7 +4055,35 @@ async function generateWithOpenRouter(rawCtx, presetPack, plan, activity) {
   const filled = fillTemplateFiles(templatePack.files, ctx, copy, stockMedia, enrichment);
   const fillOpts = { templateFill: true };
   // Keep external <script type="module" src="js/main.js"> — do not inline ES modules.
-  const indexHtml = finalizeGeneratedHtml(filled.indexHtml, ctx, stockMedia, fillOpts);
+  let indexHtml = finalizeGeneratedHtml(filled.indexHtml, ctx, stockMedia, fillOpts);
+  filled.files["index.html"] = {
+    content: indexHtml,
+    encoding: "utf8",
+    binary: false,
+  };
+
+  // Double-check against moonrise-template: restore missing css/js/pages and heal dead media/links.
+  const synced = templateSync.healTemplateSite({
+    files: filled.files,
+    html: indexHtml,
+    siteData: filled.siteData,
+    stockMedia,
+    templateFiles: templatePack.files,
+  });
+  if (synced.repairs?.length) {
+    console.info("template-sync repairs:", synced.repairs.join("; "));
+  }
+  if (synced.issues?.length) {
+    console.warn(
+      "template-sync remaining issues:",
+      synced.issues
+        .slice(0, 8)
+        .map((i) => i.code + (i.path ? `:${i.path}` : i.hook ? `:${i.hook}` : ""))
+        .join(", ")
+    );
+  }
+  filled.files = synced.files;
+  indexHtml = synced.html;
   filled.files["index.html"] = {
     content: indexHtml,
     encoding: "utf8",
@@ -4050,6 +4104,11 @@ async function generateWithOpenRouter(rawCtx, presetPack, plan, activity) {
     siteData: filled.siteData,
     templateMeta: templatePack.meta || githubSiteTemplate.getTemplateSourceMeta(),
     fallback: false,
+    templateSync: {
+      ok: synced.ok,
+      repairs: synced.repairs || [],
+      issueCount: (synced.issues || []).length,
+    },
   };
 }
 
@@ -6459,6 +6518,10 @@ function stripRuntimeEmbedsFromStoredHtml(html) {
     .replace(
       /<!--\s*(?:moonrise|site):site-features\s*-->[\s\S]*?<!--\s*\/(?:moonrise|site):site-features\s*-->/gi,
       ""
+    )
+    .replace(
+      /<!--\s*(?:moonrise|site):footer-social\s*-->[\s\S]*?<!--\s*\/(?:moonrise|site):footer-social\s*-->/gi,
+      ""
     );
 }
 
@@ -6665,6 +6728,31 @@ function preparePublishedHtml(project, options = {}) {
     /* keep html */
   }
   html = scrubBrokenRelativeHeroSrcset(html);
+  try {
+    const siteData =
+      ctx.siteData && typeof ctx.siteData === "object"
+        ? ctx.siteData
+        : {
+            hero: { image: "" },
+            brand: { name: project.business_name },
+            contact: { phone: ctx.phone || "", email: ctx.email || "" },
+          };
+    // Heal against template contract on every publish (dead imgs, empty tel, hash links).
+    if (templateFill && ctx.siteFiles && typeof ctx.siteFiles === "object") {
+      const synced = templateSync.healTemplateSite({
+        files: ctx.siteFiles,
+        html,
+        siteData,
+        stockMedia,
+        templateFiles: null,
+      });
+      html = synced.html || html;
+    } else {
+      html = templateSync.healHtmlDocument(html, { stockMedia, siteData });
+    }
+  } catch (_) {
+    /* keep html */
+  }
   const publishPhone =
     project.business_context && typeof project.business_context === "object"
       ? String(project.business_context.phone || "").trim()

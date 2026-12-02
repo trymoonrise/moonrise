@@ -3,6 +3,34 @@
   "product": "Moonrise",
   "updates": [
     {
+      "version": "3.3.6",
+      "date": "2026-12-02",
+      "title": "Template sync heals media; brochure connected services",
+      "sections": [
+        {
+          "heading": "Studio",
+          "added": [
+            "Connected-service widgets inject brochure-native page sections instead of a bolted-on card stack.",
+            "Social adds a Follow column in the site footer with the enabled profile links."
+          ],
+          "fixes": [
+            "Editor preview rewrites relative images and favicons from site files so brochure heroes are not a black void.",
+            "Turning the logo off removes broken empty image marks beside the wordmark."
+          ]
+        },
+        {
+          "heading": "Worker",
+          "added": [
+            "Generate and publish run a template sync pass that restores missing brochure css/js pages and heals dead images and empty contact links.",
+            "LocalBusiness sameAs includes enabled Social profile URLs from site features."
+          ],
+          "fixes": [
+            "Generate refuses a partial moonrise-template fetch when main.js or core CSS is missing instead of saving a broken preview."
+          ]
+        }
+      ]
+    },
+    {
       "version": "3.3.5",
       "date": "2026-12-01",
       "title": "Preview menu works, delete cleans GitHub, business-only site files",
