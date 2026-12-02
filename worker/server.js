@@ -218,7 +218,11 @@ const githubPresets = require("./github-presets");
 const githubImport = require("./github-import");
 const githubSiteArchive = require("./github-site-archive");
 const githubSiteTemplate = require("./github-site-template");
-const { fillTemplateFiles, siteFilesForStorage } = require("./template-fill");
+const {
+  fillTemplateFiles,
+  siteFilesForStorage,
+  scrubBrokenRelativeHeroSrcset,
+} = require("./template-fill");
 const { enrichBusinessFacts } = require("./site-enrich");
 
 const security = require("./security");
@@ -3892,6 +3896,7 @@ function finalizeGeneratedHtml(html, ctx, stockMedia) {
       /* keep html */
     }
   }
+  out = scrubBrokenRelativeHeroSrcset(out);
   out = ensureContactFormHtml(out, ctx);
   try {
     out = ensureDiscoveryOptimizationHtml(out, ctx);
@@ -6577,6 +6582,7 @@ function preparePublishedHtml(project, options = {}) {
   let html = ensureMobileFriendlyHtml(
     stripRuntimeEmbedsFromStoredHtml(project.html || "<!doctype html><title>Site</title>")
   );
+  html = scrubBrokenRelativeHeroSrcset(html);
   html = ensureContactFormHtml(html, {
     businessName: project.business_name,
     phone:

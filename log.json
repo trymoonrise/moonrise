@@ -3,6 +3,19 @@
   "product": "Moonrise",
   "updates": [
     {
+      "version": "3.2.9",
+      "date": "2026-12-02",
+      "title": "Template hero images show stock photos correctly",
+      "sections": [
+        {
+          "heading": "Worker",
+          "fixes": [
+            "Filled sites drop leftover relative hero srcset so the absolute stock or business photo actually loads in preview and on publish."
+          ]
+        }
+      ]
+    },
+    {
       "version": "3.2.8",
       "date": "2026-12-02",
       "title": "Publish works again for template-filled sites",

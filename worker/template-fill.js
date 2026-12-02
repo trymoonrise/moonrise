@@ -306,16 +306,36 @@ function patchHtmlDocument(html, siteData) {
     `$1${escapeAttr(ogImage)}$2`
   );
 
-  // Hero preload + static fallback image so preview works before JS bind.
+  // Hero image: absolute stock/business URL, and drop relative srcset that 404s.
   if (heroImg) {
-    out = out.replace(
-      /(<img\b[^>]*data-ms-hero-image[^>]*\bsrc=")[^"]*(")/i,
-      `$1${escapeAttr(heroImg)}$2`
+    const heroAlt = escapeAttr(
+      cleanText(siteData?.hero?.imageAlt || name || "Business", 120)
     );
-    out = out.replace(
-      /(href=")assets\/hero-barber-1600\.jpg(")/i,
-      `$1${escapeAttr(heroImg)}$2`
-    );
+    const srcset = cleanText(siteData?.hero?.imageSrcset, 1200);
+    out = out.replace(/<img\b[^>]*data-ms-hero-image[^>]*>/i, (tag) => {
+      let next = tag;
+      next = next.replace(/\s+src=(["'])[\s\S]*?\1/i, ` src="${escapeAttr(heroImg)}"`);
+      if (srcset) {
+        if (/\ssrcset=/i.test(next)) {
+          next = next.replace(/\s+srcset=(["'])[\s\S]*?\1/i, ` srcset="${escapeAttr(srcset)}"`);
+        } else {
+          next = next.replace(/(\s*\/?>)$/, ` srcset="${escapeAttr(srcset)}"$1`);
+        }
+      } else {
+        next = next.replace(/\s+srcset=(["'])[\s\S]*?\1/i, "");
+      }
+      if (/\salt=/i.test(next)) {
+        next = next.replace(/\s+alt=(["'])[\s\S]*?\1/i, ` alt="${heroAlt}"`);
+      }
+      return next;
+    });
+
+    out = out.replace(/<link\b[^>]*rel=["']preload["'][^>]*as=["']image["'][^>]*>/i, (tag) => {
+      let next = tag.replace(/\s+href=(["'])[\s\S]*?\1/i, ` href="${escapeAttr(heroImg)}"`);
+      next = next.replace(/\s+imagesrcset=(["'])[\s\S]*?\1/i, "");
+      next = next.replace(/\s+imagesizes=(["'])[\s\S]*?\1/i, "");
+      return next;
+    });
   }
 
   // Static text hooks for no-JS / first paint.
@@ -475,6 +495,29 @@ function siteFilesForStorage(files) {
   return out;
 }
 
+/**
+ * Drop relative hero srcset/imagesrcset that shadow absolute stock URLs.
+ * Safe to run on already-filled HTML before preview or publish.
+ */
+function scrubBrokenRelativeHeroSrcset(html) {
+  let out = String(html || "");
+  out = out.replace(/<img\b([^>]*\bdata-ms-hero-image\b[^>]*)>/gi, (full, attrs) => {
+    if (!/\ssrc=(["'])https?:\/\//i.test(attrs)) return full;
+    if (!/\ssrcset=(["'])(?!https?:)[^"']*\1/i.test(attrs)) return full;
+    const nextAttrs = attrs.replace(/\s+srcset=(["'])(?!https?:)[^"']*\1/i, "");
+    return `<img${nextAttrs}>`;
+  });
+  out = out.replace(/<link\b([^>]*\brel=["']preload["'][^>]*\bas=["']image["'][^>]*)>/gi, (full, attrs) => {
+    if (!/\shref=(["'])https?:\/\//i.test(attrs)) return full;
+    if (!/\simagesrcset=/i.test(attrs)) return full;
+    const nextAttrs = attrs
+      .replace(/\s+imagesrcset=(["'])[\s\S]*?\1/i, "")
+      .replace(/\s+imagesizes=(["'])[\s\S]*?\1/i, "");
+    return `<link${nextAttrs}>`;
+  });
+  return out;
+}
+
 module.exports = {
   buildSiteData,
   serializeSiteDataModule,
@@ -482,4 +525,5 @@ module.exports = {
   siteFilesForStorage,
   inlineLocalAssets,
   patchHtmlDocument,
+  scrubBrokenRelativeHeroSrcset,
 };
