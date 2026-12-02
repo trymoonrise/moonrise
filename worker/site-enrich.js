@@ -46,14 +46,24 @@ function reviewFromQuote(quote, rating, author) {
  * Pull correlated public review snippets from Maps/website HTML when present.
  * Returns only strings that look like real customer quotes.
  */
+function looksLikeRealReviewBody(quote) {
+  const text = String(quote || "").trim();
+  if (text.length < 40 || text.length > 400) return false;
+  if (/google maps|cookie|sign in|javascript|privacy|terms of|©|http/i.test(text)) return false;
+  // Prefer sentence-like customer language; skip nav/UI chrome.
+  if (!/[.!?…]/.test(text) && text.split(/\s+/).length < 10) return false;
+  if (/^(menu|home|about|services|contact|directions)\b/i.test(text)) return false;
+  return true;
+}
+
 function extractReviewQuotesFromHtml(html) {
   const src = String(html || "");
   if (!src || src.length < 200) return [];
   const found = [];
   const patterns = [
-    /"text"\s*:\s*"((?:\\.|[^"\\]){40,400})"/g,
     /itemprop=["']reviewBody["'][^>]*>([^<]{40,400})</gi,
-    /class=["'][^"']*review[^"']*["'][^>]*>\s*<[^>]+>([^<]{40,400})</gi,
+    /"reviewBody"\s*:\s*"((?:\\.|[^"\\]){40,400})"/g,
+    /"text"\s*:\s*"((?:\\.|[^"\\]){40,400})"\s*,\s*"(?:author|name)"/g,
   ];
   for (const re of patterns) {
     let m;
@@ -62,10 +72,9 @@ function extractReviewQuotesFromHtml(html) {
         m[1].replace(/\\n/g, " ").replace(/\\"/g, '"').replace(/\\u[\da-f]{4}/gi, " "),
         320
       );
-      if (quote.length < 40) continue;
-      if (/google maps|cookie|sign in|javascript/i.test(quote)) continue;
+      if (!looksLikeRealReviewBody(quote)) continue;
       if (found.some((f) => f.quote === quote)) continue;
-      found.push({ quote, author: "Google review", rating: null });
+      found.push({ quote, author: "Customer", rating: null });
     }
   }
   return found;

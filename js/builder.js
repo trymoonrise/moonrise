@@ -3519,6 +3519,7 @@
     didDrag: false,
     dropImageEl: null,
     previewObjectUrl: "",
+    previewAssetUrls: [],
     previewPainted: false,
     previewRepaintTries: 0,
     uploadNavDoc: null,
@@ -3600,13 +3601,131 @@
   }
 
   function revokePreviewObjectUrl() {
-    if (!editState.previewObjectUrl) return;
-    try {
-      URL.revokeObjectURL(editState.previewObjectUrl);
-    } catch (_) {
-      /* ignore */
+    if (editState.previewObjectUrl) {
+      try {
+        URL.revokeObjectURL(editState.previewObjectUrl);
+      } catch (_) {
+        /* ignore */
+      }
+      editState.previewObjectUrl = "";
     }
-    editState.previewObjectUrl = "";
+    const assets = Array.isArray(editState.previewAssetUrls) ? editState.previewAssetUrls : [];
+    for (const url of assets) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch (_) {
+        /* ignore */
+      }
+    }
+    editState.previewAssetUrls = [];
+  }
+
+  function isTemplateFillProject() {
+    const ctx =
+      state.project?.business_context && typeof state.project.business_context === "object"
+        ? state.project.business_context
+        : {};
+    return ctx.generationMode === "template-fill" && ctx.siteFiles && typeof ctx.siteFiles === "object";
+  }
+
+  function siteFileText(entry) {
+    if (entry == null) return "";
+    if (typeof entry === "string") return entry;
+    if (entry.encoding === "base64" || entry.binary) return "";
+    return String(entry.content || "");
+  }
+
+  function resolveSiteRelativePath(fromPath, rel) {
+    const baseDir = String(fromPath || "")
+      .replace(/\\/g, "/")
+      .split("/")
+      .slice(0, -1);
+    const parts = [...baseDir, ...String(rel || "").replace(/\\/g, "/").split("/")];
+    const out = [];
+    for (const part of parts) {
+      if (!part || part === ".") continue;
+      if (part === "..") out.pop();
+      else out.push(part);
+    }
+    return out.join("/");
+  }
+
+  /**
+   * Map relative css/js to blob URLs + importmap so template-fill modules boot in srcdoc.
+   * Relative JS imports are rewritten to /@ms/<path> keys the import map remaps.
+   */
+  function rewriteTemplateFillPreviewAssets(html) {
+    const ctx =
+      state.project?.business_context && typeof state.project.business_context === "object"
+        ? state.project.business_context
+        : {};
+    const files = ctx.siteFiles;
+    if (!files || typeof files !== "object") return html;
+
+    const textFiles = {};
+    for (const [path, entry] of Object.entries(files)) {
+      const key = String(path || "").replace(/^\.\//, "");
+      if (!/\.(css|js)$/i.test(key)) continue;
+      const text = siteFileText(entry);
+      if (text) textFiles[key] = text;
+    }
+    if (!Object.keys(textFiles).length) return html;
+
+    const blobByPath = {};
+    const importMap = {};
+
+    for (const [path, text] of Object.entries(textFiles)) {
+      let body = text;
+      if (/\.js$/i.test(path)) {
+        body = text.replace(
+          /(from\s+|import\s*\(\s*|export\s+[^'";]*?\s+from\s+|import\s+)(["'])(\.[^"']+)\2/g,
+          (full, lead, quote, rel) => {
+            const resolved = resolveSiteRelativePath(path, rel);
+            if (!textFiles[resolved]) return full;
+            return `${lead}${quote}/@ms/${resolved}${quote}`;
+          }
+        );
+      }
+      const type = /\.css$/i.test(path) ? "text/css" : "text/javascript";
+      const url = URL.createObjectURL(new Blob([body], { type }));
+      blobByPath[path] = url;
+      editState.previewAssetUrls.push(url);
+      if (/\.js$/i.test(path)) {
+        importMap[`/@ms/${path}`] = url;
+      }
+    }
+
+    let out = String(html || "");
+    const mapJson = JSON.stringify({ imports: importMap });
+    const mapTag = `<script type="importmap">${mapJson}</script>`;
+    if (/<\/head>/i.test(out)) out = out.replace(/<\/head>/i, mapTag + "\n</head>");
+    else out = mapTag + out;
+
+    out = out.replace(
+      /(<link\b[^>]*rel=["']stylesheet["'][^>]*href=["'])([^"']+)(["'][^>]*>)/gi,
+      (full, pre, href, post) => {
+        const path = String(href || "").replace(/^\.\//, "").split("?")[0];
+        if (!path || /^https?:|^data:|^blob:/i.test(path)) return full;
+        const blob = blobByPath[path];
+        if (!blob) return full;
+        return `${pre}${blob}${post}`;
+      }
+    );
+    out = out.replace(
+      /(<script\b[^>]*\bsrc=["'])([^"']+)(["'][^>]*>\s*<\/script>)/gi,
+      (full, pre, src, post) => {
+        const path = String(src || "").replace(/^\.\//, "").split("?")[0];
+        if (!path || /^https?:|^data:|^blob:/i.test(path)) return full;
+        // Prefer import-map key so nested relative imports resolve consistently.
+        if (blobByPath[path] && importMap[`/@ms/${path}`]) {
+          return `${pre}/@ms/${path}${post}`;
+        }
+        const blob = blobByPath[path];
+        if (!blob) return full;
+        return `${pre}${blob}${post}`;
+      }
+    );
+    return out;
   }
 
   /**
@@ -3627,6 +3746,12 @@
         /<meta[^>]+name=["']viewport["'][^>]*>/i,
         '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
       );
+    }
+
+    // Brochure template-fill already owns sticky hero + gallery framing.
+    if (isTemplateFillProject()) {
+      out = out.replace(/<style[^>]*data-ms-mobile-fit=["']1["'][^>]*>[\s\S]*?<\/style>/gi, "");
+      return out;
     }
 
     // AI sometimes emits `div { overflow: hidden }` which traps scroll on wrappers.
@@ -3905,13 +4030,17 @@
     void frame.offsetWidth;
     setPreviewFrameViewportClass(frame, state.viewport);
     applyPreviewViewportSize();
+    revokePreviewObjectUrl();
+    let preparedHtml = html;
+    if (isTemplateFillProject()) {
+      preparedHtml = rewriteTemplateFillPreviewAssets(preparedHtml);
+    }
     const safeHtmlRaw = closeIncompleteHtml(
-      ensureMobileFriendlyHtml(injectContactFormPreviewHtml(injectSiteFeaturesPreviewHtml(html)))
+      ensureMobileFriendlyHtml(injectContactFormPreviewHtml(injectSiteFeaturesPreviewHtml(preparedHtml)))
     );
     const safeHtml = previewSandboxAllowsScripts(frame)
       ? safeHtmlRaw
       : stripExecutableForEditSandbox(safeHtmlRaw);
-    revokePreviewObjectUrl();
     // Force nav rebind after a fresh document load.
     editState.uploadNavDoc = null;
 
@@ -7415,6 +7544,54 @@
     });
   }
 
+  async function paintQrModules(ctx, url, x, y, size, opts) {
+    const lib = await ensureQrLibrary();
+    const dark = (opts && opts.dark) || "#0f172a";
+    const light = (opts && opts.light) || "#ffffff";
+    const marginModules = Math.max(0, Number(opts && opts.margin) || 2);
+    const qr = lib.create(String(url || ""), {
+      errorCorrectionLevel: (opts && opts.errorCorrectionLevel) || "M",
+    });
+    const modules = qr.modules;
+    const count = modules.size;
+    const total = count + marginModules * 2;
+    const cell = size / total;
+    ctx.fillStyle = light;
+    ctx.fillRect(x, y, size, size);
+    ctx.fillStyle = dark;
+    for (let row = 0; row < count; row++) {
+      for (let col = 0; col < count; col++) {
+        if (!modules.get(row, col)) continue;
+        ctx.fillRect(
+          x + (col + marginModules) * cell,
+          y + (row + marginModules) * cell,
+          cell + 0.5,
+          cell + 0.5
+        );
+      }
+    }
+  }
+
+  function canvasIsExportable(canvas) {
+    try {
+      canvas.toDataURL("image/png");
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function exportCanvasPng(canvas) {
+    try {
+      return canvas.toDataURL("image/png");
+    } catch (e) {
+      if (e && (e.name === "SecurityError" || /taint/i.test(String(e.message || "")))) {
+        throw new Error("Could not export image because it used protected content. Try again.");
+      }
+      throw e;
+    }
+  }
+
   function wrapText(ctx, text, x, y, maxWidth, lineHeight) {
     const words = String(text || "").split(/\s+/).filter(Boolean);
     if (!words.length) return y;
@@ -7447,131 +7624,133 @@
       setError("Publish your website first before creating a QR business card.");
       return;
     }
-    const canvas = document.createElement("canvas");
-    const w = 1400;
-    const h = 800;
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    try {
+      const canvas = document.createElement("canvas");
+      const w = 1400;
+      const h = 800;
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
 
-    ctx.fillStyle = "#020617";
-    ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = "#020617";
+      ctx.fillRect(0, 0, w, h);
 
-    const cardX = 48;
-    const cardY = 48;
-    const cardW = w - 96;
-    const cardH = h - 96;
-    const splitX = cardX + Math.round(cardW * 0.58);
+      const cardX = 48;
+      const cardY = 48;
+      const cardW = w - 96;
+      const cardH = h - 96;
+      const splitX = cardX + Math.round(cardW * 0.58);
 
-    roundRect(ctx, cardX, cardY, cardW, cardH, 36);
-    ctx.save();
-    ctx.clip();
+      roundRect(ctx, cardX, cardY, cardW, cardH, 36);
+      ctx.save();
+      ctx.clip();
 
-    const navy = ctx.createLinearGradient(cardX, cardY, splitX, cardY + cardH);
-    navy.addColorStop(0, "#07101f");
-    navy.addColorStop(1, "#0b1730");
-    ctx.fillStyle = navy;
-    ctx.fillRect(cardX, cardY, splitX - cardX, cardH);
+      const navy = ctx.createLinearGradient(cardX, cardY, splitX, cardY + cardH);
+      navy.addColorStop(0, "#07101f");
+      navy.addColorStop(1, "#0b1730");
+      ctx.fillStyle = navy;
+      ctx.fillRect(cardX, cardY, splitX - cardX, cardH);
 
-    ctx.fillStyle = "#2563eb";
-    ctx.fillRect(cardX, cardY, 10, cardH);
+      ctx.fillStyle = "#2563eb";
+      ctx.fillRect(cardX, cardY, 10, cardH);
 
-    const white = ctx.createRadialGradient(
-      splitX + (cardX + cardW - splitX) / 2,
-      cardY,
-      20,
-      splitX + (cardX + cardW - splitX) / 2,
-      cardY + cardH / 2,
-      cardH
-    );
-    white.addColorStop(0, "#ffffff");
-    white.addColorStop(1, "#f1f5f9");
-    ctx.fillStyle = white;
-    ctx.fillRect(splitX, cardY, cardX + cardW - splitX, cardH);
-    ctx.restore();
+      const white = ctx.createRadialGradient(
+        splitX + (cardX + cardW - splitX) / 2,
+        cardY,
+        20,
+        splitX + (cardX + cardW - splitX) / 2,
+        cardY + cardH / 2,
+        cardH
+      );
+      white.addColorStop(0, "#ffffff");
+      white.addColorStop(1, "#f1f5f9");
+      ctx.fillStyle = white;
+      ctx.fillRect(splitX, cardY, cardX + cardW - splitX, cardH);
+      ctx.restore();
 
-    ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
-    ctx.lineWidth = 2;
-    roundRect(ctx, cardX, cardY, cardW, cardH, 36);
-    ctx.stroke();
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+      ctx.lineWidth = 2;
+      roundRect(ctx, cardX, cardY, cardW, cardH, 36);
+      ctx.stroke();
 
-    const copyX = cardX + 56;
-    const copyMaxW = splitX - copyX - 36;
-    const details = qrBusinessDetails();
+      const copyX = cardX + 56;
+      const copyMaxW = splitX - copyX - 36;
+      const details = qrBusinessDetails();
 
-    let textY = cardY + 72;
-    ctx.fillStyle = "#93c5fd";
-    ctx.font = "750 18px DM Sans, system-ui, sans-serif";
-    ctx.fillText("ON THE WEB", copyX, textY);
-
-    textY += 52;
-    ctx.fillStyle = "#f8fafc";
-    ctx.font = "800 48px Syne, DM Sans, system-ui, sans-serif";
-    textY = wrapText(ctx, name, copyX, textY, copyMaxW, 56);
-
-    if (details.category) {
-      textY += 6;
+      let textY = cardY + 72;
       ctx.fillStyle = "#93c5fd";
-      ctx.font = "600 22px DM Sans, system-ui, sans-serif";
-      textY = wrapText(ctx, details.category, copyX, textY, copyMaxW, 30);
-    }
+      ctx.font = "750 18px DM Sans, system-ui, sans-serif";
+      ctx.fillText("ON THE WEB", copyX, textY);
 
-    if (details.phone) {
-      textY += 18;
-      textY = drawQrDownloadMetaRow(ctx, details.phone, copyX, textY, copyMaxW);
-    }
-    if (details.address) {
-      textY += 10;
-      textY = drawQrDownloadMetaRow(ctx, details.address, copyX, textY, copyMaxW);
-    }
+      textY += 52;
+      ctx.fillStyle = "#f8fafc";
+      ctx.font = "800 48px Syne, DM Sans, system-ui, sans-serif";
+      textY = wrapText(ctx, name, copyX, textY, copyMaxW, 56);
 
-    if (details.siteLabel) {
-      textY += 16;
-      ctx.font = "650 18px DM Sans, system-ui, sans-serif";
-      const pill = String(details.siteLabel);
-      const pillW = Math.min(copyMaxW, ctx.measureText(pill).width + 36);
-      roundRect(ctx, copyX, textY - 22, pillW, 36, 18);
-      ctx.fillStyle = "rgba(37, 99, 235, 0.28)";
+      if (details.category) {
+        textY += 6;
+        ctx.fillStyle = "#93c5fd";
+        ctx.font = "600 22px DM Sans, system-ui, sans-serif";
+        textY = wrapText(ctx, details.category, copyX, textY, copyMaxW, 30);
+      }
+
+      if (details.phone) {
+        textY += 18;
+        textY = drawQrDownloadMetaRow(ctx, details.phone, copyX, textY, copyMaxW);
+      }
+      if (details.address) {
+        textY += 10;
+        textY = drawQrDownloadMetaRow(ctx, details.address, copyX, textY, copyMaxW);
+      }
+
+      if (details.siteLabel) {
+        textY += 16;
+        ctx.font = "650 18px DM Sans, system-ui, sans-serif";
+        const pill = String(details.siteLabel);
+        const pillW = Math.min(copyMaxW, ctx.measureText(pill).width + 36);
+        roundRect(ctx, copyX, textY - 22, pillW, 36, 18);
+        ctx.fillStyle = "rgba(37, 99, 235, 0.28)";
+        ctx.fill();
+        ctx.fillStyle = "#dbeafe";
+        ctx.fillText(pill, copyX + 16, textY + 4);
+      }
+
+      ctx.fillStyle = "rgba(148, 163, 184, 0.72)";
+      ctx.font = "750 16px DM Sans, system-ui, sans-serif";
+      ctx.fillText("moonrise", copyX, cardY + cardH - 36);
+
+      const qrSize = 320;
+      const qrPad = 18;
+      const panelW = cardX + cardW - splitX;
+      const qrBoxW = qrSize + qrPad * 2;
+      const qrBoxX = splitX + (panelW - qrBoxW) / 2;
+      const qrBoxY = cardY + (cardH - qrBoxW - 48) / 2;
+      roundRect(ctx, qrBoxX, qrBoxY, qrBoxW, qrBoxW, 28);
+      ctx.fillStyle = "#ffffff";
       ctx.fill();
-      ctx.fillStyle = "#dbeafe";
-      ctx.fillText(pill, copyX + 16, textY + 4);
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.08)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      await paintQrModules(ctx, url, qrBoxX + qrPad, qrBoxY + qrPad, qrSize);
+
+      ctx.fillStyle = "#64748b";
+      ctx.font = "650 16px DM Sans, system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("SCAN TO OPEN THE SITE", splitX + panelW / 2, qrBoxY + qrBoxW + 36);
+      ctx.textAlign = "left";
+
+      const a = document.createElement("a");
+      a.href = exportCanvasPng(canvas);
+      a.download =
+        name.replace(/[^\w\-]+/g, "-").replace(/-+/g, "-").toLowerCase().replace(/^-|-$/g, "") ||
+        "business-card";
+      a.download += "-qr-card.png";
+      a.click();
+      window.StudioToast?.success?.("Business card downloaded");
+    } catch (e) {
+      setError(e.message || "Could not download QR business card");
     }
-
-    ctx.fillStyle = "rgba(148, 163, 184, 0.72)";
-    ctx.font = "750 16px DM Sans, system-ui, sans-serif";
-    ctx.fillText("moonrise", copyX, cardY + cardH - 36);
-
-    const qrCanvas = document.createElement("canvas");
-    await renderQrToCanvas(qrCanvas, url);
-    const qrSize = 320;
-    const qrPad = 18;
-    const panelW = cardX + cardW - splitX;
-    const qrBoxW = qrSize + qrPad * 2;
-    const qrBoxX = splitX + (panelW - qrBoxW) / 2;
-    const qrBoxY = cardY + (cardH - qrBoxW - 48) / 2;
-    roundRect(ctx, qrBoxX, qrBoxY, qrBoxW, qrBoxW, 28);
-    ctx.fillStyle = "#ffffff";
-    ctx.fill();
-    ctx.strokeStyle = "rgba(15, 23, 42, 0.08)";
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.drawImage(qrCanvas, qrBoxX + qrPad, qrBoxY + qrPad, qrSize, qrSize);
-
-    ctx.fillStyle = "#64748b";
-    ctx.font = "650 16px DM Sans, system-ui, sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText("SCAN TO OPEN THE SITE", splitX + panelW / 2, qrBoxY + qrBoxW + 36);
-    ctx.textAlign = "left";
-
-    const a = document.createElement("a");
-    a.href = canvas.toDataURL("image/png");
-    a.download =
-      name.replace(/[^\w\-]+/g, "-").replace(/-+/g, "-").toLowerCase().replace(/^-|-$/g, "") ||
-      "business-card";
-    a.download += "-qr-card.png";
-    a.click();
-    window.StudioToast?.success?.("Business card downloaded");
   }
 
   function roundRect(ctx, x, y, w, h, r) {
@@ -7890,7 +8069,11 @@
       const scale = Math.min(w / iw, h / ih);
       const dw = iw * scale;
       const dh = ih * scale;
-      ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+      try {
+        ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+      } catch (_) {
+        /* skip unreadable images so the export canvas stays clean */
+      }
     }
     ctx.restore();
   }
@@ -7915,6 +8098,23 @@
     const doc = el.ownerDocument;
     const styles = [...doc.querySelectorAll("style")].map((node) => node.textContent || "").join("\n");
     const clone = el.cloneNode(true);
+    // Drop remote media so SVG foreignObject rasterization cannot taint the canvas.
+    clone.querySelectorAll("img, video, iframe, source").forEach((node) => {
+      try {
+        node.removeAttribute("src");
+        node.removeAttribute("srcset");
+        if ("src" in node) node.src = "";
+      } catch (_) {
+        node.remove();
+      }
+    });
+    clone.querySelectorAll("[style*='background']").forEach((node) => {
+      try {
+        node.style.backgroundImage = "none";
+      } catch (_) {
+        /* ignore */
+      }
+    });
     clone.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
     const markup =
       "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"width:" + w + "px;height:" + h + "px;overflow:hidden;margin:0\">" +
@@ -7934,7 +8134,33 @@
     canvas.width = w;
     canvas.height = h;
     canvas.getContext("2d").drawImage(image, 0, 0, w, h);
+    if (!canvasIsExportable(canvas)) return null;
     return canvasHasPaint(canvas) ? canvas : null;
+  }
+
+  function imageIsSameOrigin(img) {
+    if (!img) return false;
+    try {
+      const src = String(img.currentSrc || img.src || "");
+      if (!src || src.startsWith("data:") || src.startsWith("blob:")) return true;
+      if (src.startsWith("/") || src.startsWith("./") || src.startsWith("../")) return true;
+      return new URL(src, window.location.href).origin === window.location.origin;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function probeImageExportable(img) {
+    if (!img) return false;
+    const probe = document.createElement("canvas");
+    probe.width = 8;
+    probe.height = 8;
+    try {
+      probe.getContext("2d").drawImage(img, 0, 0, 8, 8);
+      return canvasIsExportable(probe);
+    } catch (_) {
+      return false;
+    }
   }
 
   async function captureFlyerSlot(frame) {
@@ -7951,7 +8177,10 @@
       /* fall through to a still from the section */
     }
     const photo = el.querySelector("img");
-    if (photo && (photo.naturalWidth || 0) > 8) return photo;
+    if (!photo || (photo.naturalWidth || 0) <= 8) return null;
+    if (imageIsSameOrigin(photo) && (await probeImageExportable(photo))) return photo;
+    const corsCopy = await loadFlyerImage(photo.currentSrc || photo.src);
+    if (corsCopy && (await probeImageExportable(corsCopy))) return corsCopy;
     return null;
   }
 
@@ -8053,14 +8282,12 @@
     roundRect(ctx, insetX, insetY, insetSize, insetSize, 24);
     ctx.fillStyle = "#eef2f7";
     ctx.fill();
-    const qrCanvas = document.createElement("canvas");
-    await renderQrToCanvas(qrCanvas, url);
     const qrDraw = insetSize - 56;
-    ctx.drawImage(
-      qrCanvas,
+    await paintQrModules(
+      ctx,
+      url,
       insetX + (insetSize - qrDraw) / 2,
       insetY + (insetSize - qrDraw) / 2,
-      qrDraw,
       qrDraw
     );
 
@@ -8132,7 +8359,7 @@
     try {
       const { canvas, name } = await renderWebsiteFlyerCanvas();
       const a = document.createElement("a");
-      a.href = canvas.toDataURL("image/png");
+      a.href = exportCanvasPng(canvas);
       a.download = flyerFileSlug(name) + "-flyer.png";
       a.click();
       window.StudioToast?.success?.("Flyer downloaded");
@@ -8144,7 +8371,7 @@
   async function printWebsiteFlyer() {
     try {
       const { canvas, name } = await renderWebsiteFlyerCanvas();
-      const dataUrl = canvas.toDataURL("image/png");
+      const dataUrl = exportCanvasPng(canvas);
       const win = window.open("", "_blank", "noopener,noreferrer,width=1100,height=780");
       if (!win) {
         setError("Allow pop-ups to print the flyer, or use Download.");
@@ -9715,40 +9942,125 @@
   }
 
   function clearDiscoveryScanResults() {
-    const list = document.getElementById("lb-discovery-scan-results");
-    if (!list) return;
-    list.innerHTML = "";
-    list.hidden = true;
+    const root = document.getElementById("lb-discovery-scan-results");
+    if (!root) return;
+    root.innerHTML = "";
+    root.hidden = true;
+    root._discoveryChecks = null;
+  }
+
+  function discoveryScanShortLabel(check) {
+    const id = String(check?.id || "");
+    const shorts = {
+      reachable: "Reachable",
+      indexable: "Index",
+      description: "Meta",
+      open_graph: "OG",
+      twitter: "Twitter",
+      geo: "GEO",
+      json_ld: "JSON-LD",
+      canonical: "Canonical",
+      robots_txt: "robots",
+      sitemap: "sitemap",
+      llms: "llms.txt",
+    };
+    if (shorts[id]) return shorts[id];
+    const label = String(check?.label || id || "Check");
+    return label.length > 12 ? label.slice(0, 11) + "…" : label;
+  }
+
+  function setDiscoveryScanStage(index) {
+    const root = document.getElementById("lb-discovery-scan-results");
+    if (!root) return;
+    const checks = Array.isArray(root._discoveryChecks) ? root._discoveryChecks : [];
+    if (!checks.length) return;
+    const i = Math.max(0, Math.min(checks.length - 1, Number(index) || 0));
+    const check = checks[i] || {};
+    const pass = !!check.pass;
+    const label = escapeHtmlText(check.label || check.id || "Check");
+    const detail = escapeHtmlText(String(check.detail || "").slice(0, 160));
+    root.querySelectorAll(".ms-lb-discovery-scan-stage").forEach((el, idx) => {
+      el.classList.toggle("is-active", idx === i);
+      el.setAttribute("aria-pressed", idx === i ? "true" : "false");
+    });
+    const detailEl = root.querySelector(".ms-lb-discovery-scan-detail");
+    if (detailEl) {
+      detailEl.className =
+        "ms-lb-discovery-scan-detail" + (pass ? " is-pass" : " is-fail");
+      detailEl.innerHTML =
+        '<span class="ms-lb-discovery-scan-detail-mark" aria-hidden="true">' +
+        (pass ? "✓" : "×") +
+        '</span><span class="ms-lb-discovery-scan-detail-copy"><strong>' +
+        label +
+        "</strong>" +
+        (detail ? '<span class="ms-muted">' + detail + "</span>" : "") +
+        "</span>";
+    }
   }
 
   function renderDiscoveryScanResults(report) {
-    const list = document.getElementById("lb-discovery-scan-results");
-    if (!list) return;
+    const root = document.getElementById("lb-discovery-scan-results");
+    if (!root) return;
     const checks = Array.isArray(report?.checks) ? report.checks : [];
     if (!checks.length) {
-      list.innerHTML = "";
-      list.hidden = true;
+      root.innerHTML = "";
+      root.hidden = true;
+      root._discoveryChecks = null;
       return;
     }
-    list.hidden = false;
-    list.innerHTML = checks
-      .map((check) => {
-        const pass = !!check.pass;
-        const label = String(check.label || check.id || "Check").replace(/[<>&]/g, "");
-        const detail = String(check.detail || "").replace(/[<>&]/g, "").slice(0, 160);
-        return (
-          '<li class="ms-lb-discovery-scan-item' +
-          (pass ? " is-pass" : " is-fail") +
-          '"><span class="ms-lb-discovery-scan-mark" aria-hidden="true">' +
-          (pass ? "✓" : "×") +
-          '</span><span class="ms-lb-discovery-scan-copy"><strong>' +
-          label +
-          "</strong>" +
-          (detail ? '<span class="ms-muted">' + detail + "</span>" : "") +
-          "</span></li>"
-        );
-      })
-      .join("");
+    root._discoveryChecks = checks;
+    const passed = checks.filter((c) => !!c.pass).length;
+    const total = checks.length;
+    const failAt = checks.findIndex((c) => !c.pass);
+    const active = failAt >= 0 ? failAt : 0;
+    root.hidden = false;
+    root.innerHTML =
+      '<div class="ms-lb-discovery-scan-bar">' +
+      '<div class="ms-lb-discovery-scan-track" role="group" aria-label="Discovery scan stages, ' +
+      passed +
+      " of " +
+      total +
+      ' passed">' +
+      checks
+        .map((check, idx) => {
+          const pass = !!check.pass;
+          const short = escapeHtmlText(discoveryScanShortLabel(check));
+          const full = escapeHtmlText(check.label || check.id || "Check");
+          const tip = escapeHtmlText(
+            (check.label || check.id || "Check") +
+              (check.detail ? " — " + String(check.detail).slice(0, 120) : "")
+          );
+          return (
+            '<button type="button" class="ms-lb-discovery-scan-stage' +
+            (pass ? " is-pass" : " is-fail") +
+            (idx === active ? " is-active" : "") +
+            '" data-stage="' +
+            idx +
+            '" title="' +
+            tip +
+            '" aria-label="' +
+            full +
+            (pass ? ", passed" : ", failed") +
+            '" aria-pressed="' +
+            (idx === active ? "true" : "false") +
+            '"><span class="ms-lb-discovery-scan-stage-fill" aria-hidden="true"></span><span class="ms-lb-discovery-scan-stage-label">' +
+            short +
+            "</span></button>"
+          );
+        })
+        .join("") +
+      '</div><span class="ms-lb-discovery-scan-score" aria-hidden="true">' +
+      passed +
+      "/" +
+      total +
+      "</span></div>" +
+      '<div class="ms-lb-discovery-scan-detail" aria-live="polite"></div>';
+    root.querySelectorAll(".ms-lb-discovery-scan-stage").forEach((btn) => {
+      btn.addEventListener("click", () => setDiscoveryScanStage(btn.dataset.stage));
+      btn.addEventListener("mouseenter", () => setDiscoveryScanStage(btn.dataset.stage));
+      btn.addEventListener("focus", () => setDiscoveryScanStage(btn.dataset.stage));
+    });
+    setDiscoveryScanStage(active);
   }
 
   async function saveDiscoveryFromSettings() {

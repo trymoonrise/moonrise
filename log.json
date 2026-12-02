@@ -3,6 +3,29 @@
   "product": "Moonrise",
   "updates": [
     {
+      "version": "3.3.1",
+      "date": "2026-12-01",
+      "title": "Template fill matches the brochure site end to end",
+      "sections": [
+        {
+          "heading": "Worker",
+          "added": [
+            "Generate rebuilds services, gallery, reviews, map, and footer in HTML from business facts so the page is correct without waiting on client bind."
+          ],
+          "fixes": [
+            "Template-filled sites keep external main.js for preview and publish so drawers, FAQ, menu, and carousel stay clickable.",
+            "Map embeds use the street address instead of leftover Seattle placeholders or raw Maps URLs."
+          ]
+        },
+        {
+          "heading": "Studio",
+          "fixes": [
+            "Editor preview loads template CSS and JS from siteFiles via blob URLs so brochure interactions work in the iframe."
+          ]
+        }
+      ]
+    },
+    {
       "version": "3.3.0",
       "date": "2026-12-01",
       "title": "Photos widget to replace and delete site images",

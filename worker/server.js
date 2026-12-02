@@ -3883,13 +3883,24 @@ function lockedCopyBlock(copy) {
   }
 }
 
-function finalizeGeneratedHtml(html, ctx, stockMedia) {
+function finalizeGeneratedHtml(html, ctx, stockMedia, options = {}) {
+  const opts = options && typeof options === "object" ? options : {};
+  const templateFill = !!opts.templateFill;
   let out = String(html || "");
   out = scrubJunkHoursInHtml(out);
-  out = ensureMobileFriendlyHtml(out);
+  // Template-fill pages already ship sticky-hero / gallery framing — skip overlay CSS
+  // and stock-media rewrites that fight the brochure layout.
+  if (!templateFill) {
+    out = ensureMobileFriendlyHtml(out);
+  } else if (!/<meta[^>]+name=["']viewport["']/i.test(out)) {
+    out = out.replace(
+      /<head([^>]*)>/i,
+      '<head$1>\n<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
+    );
+  }
   out = sanitizeGeneratedCopy(out);
   out = ensurePaletteContrast(out);
-  if (stockMedia) {
+  if (stockMedia && !templateFill) {
     try {
       out = ensureStockMediaInHtml(out, stockMedia);
     } catch (_) {
@@ -4006,8 +4017,9 @@ async function generateWithOpenRouter(rawCtx, presetPack, plan, activity) {
 
   if (activity) await activity.thought("Filling site");
   const filled = fillTemplateFiles(templatePack.files, ctx, copy, stockMedia, enrichment);
-  const previewHtml = finalizeGeneratedHtml(filled.previewHtml, ctx, stockMedia);
-  const indexHtml = finalizeGeneratedHtml(filled.indexHtml, ctx, stockMedia);
+  const fillOpts = { templateFill: true };
+  // Keep external <script type="module" src="js/main.js"> — do not inline ES modules.
+  const indexHtml = finalizeGeneratedHtml(filled.indexHtml, ctx, stockMedia, fillOpts);
   filled.files["index.html"] = {
     content: indexHtml,
     encoding: "utf8",
@@ -4015,13 +4027,12 @@ async function generateWithOpenRouter(rawCtx, presetPack, plan, activity) {
   };
 
   const siteFiles = siteFilesForStorage(filled.files);
-  // Preview HTML keeps CSS/JS inlined for the editor iframe.
   siteFiles["index.html"] = indexHtml;
 
-  if (activity) await activity.savePage(previewHtml, "Saving the page");
+  if (activity) await activity.savePage(indexHtml, "Saving the page");
 
   return {
-    html: previewHtml,
+    html: indexHtml,
     siteFiles,
     siteData: filled.siteData,
     templateMeta: templatePack.meta || githubSiteTemplate.getTemplateSourceMeta(),
@@ -6579,9 +6590,19 @@ function injectSiteVisitBeacon(html, project) {
 }
 
 function preparePublishedHtml(project, options = {}) {
-  let html = ensureMobileFriendlyHtml(
-    stripRuntimeEmbedsFromStoredHtml(project.html || "<!doctype html><title>Site</title>")
-  );
+  const ctx =
+    project.business_context && typeof project.business_context === "object"
+      ? project.business_context
+      : {};
+  const templateFill = ctx.generationMode === "template-fill" || !!options.templateFill;
+  let raw = stripRuntimeEmbedsFromStoredHtml(project.html || "<!doctype html><title>Site</title>");
+  let html = templateFill ? raw : ensureMobileFriendlyHtml(raw);
+  if (templateFill && !/<meta[^>]+name=["']viewport["']/i.test(html)) {
+    html = html.replace(
+      /<head([^>]*)>/i,
+      '<head$1>\n<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
+    );
+  }
   html = scrubBrokenRelativeHeroSrcset(html);
   html = ensureContactFormHtml(html, {
     businessName: project.business_name,
@@ -7372,17 +7393,37 @@ function buildVercelPublishFiles(project, options = {}) {
       : {};
   const publishOpts = options && typeof options === "object" ? options : {};
   const entryPath = sanitizeDeployHtmlPath(ctx.uploadEntry || "index.html") || "index.html";
+  const templateFill = ctx.generationMode === "template-fill";
+  const siteFiles = ctx.siteFiles && typeof ctx.siteFiles === "object" ? ctx.siteFiles : null;
+
+  // For template-fill, prefer the external-module index from siteFiles over any
+  // accidentally inlined editor HTML that would break drawers/FAQ/menu on deploy.
+  let entryHtmlSource = project.html || "";
+  if (templateFill && siteFiles) {
+    const fromTree =
+      siteFilePayload(siteFiles["index.html"])?.content ||
+      siteFilePayload(siteFiles[entryPath])?.content ||
+      "";
+    if (String(fromTree).trim() && /<script\b[^>]*src=["'][^"']*js\/main\.js["']/i.test(fromTree)) {
+      entryHtmlSource = fromTree;
+    } else if (
+      String(fromTree).trim() &&
+      !/<script\b[^>]*data-ms-inline=["']js\//i.test(String(project.html || ""))
+    ) {
+      entryHtmlSource = fromTree || entryHtmlSource;
+    }
+  }
+
   const mainPrepared = preparePublishedHtml(
     {
       ...project,
-      html: rewriteUploadHtmlPaths(project.html || "", ctx),
+      html: rewriteUploadHtmlPaths(entryHtmlSource || "", ctx),
     },
-    publishOpts
+    { ...publishOpts, templateFill }
   );
   /** @type {Map<string, { data: string, encoding: string }>} */
   const filesByPath = new Map();
 
-  const siteFiles = ctx.siteFiles && typeof ctx.siteFiles === "object" ? ctx.siteFiles : null;
   if (siteFiles) {
     for (const [rawPath, rawValue] of Object.entries(siteFiles)) {
       let path = sanitizeDeploySitePath(rawPath);
@@ -7405,14 +7446,15 @@ function buildVercelPublishFiles(project, options = {}) {
           (/^index\.html?$/i.test(path) && /^index\.html?$/i.test(entryPath)));
 
       if (isHtml) {
-        const pageHtml = isEntry ? project.html || payload.content : payload.content;
+        // Entry uses the chosen external-script HTML; other pages use their tree copy.
+        const pageHtml = isEntry ? entryHtmlSource || payload.content : payload.content;
         if (!String(pageHtml || "").trim()) continue;
         const prepared = preparePublishedHtml(
           {
             ...project,
             html: rewriteUploadHtmlPaths(pageHtml, ctx),
           },
-          publishOpts
+          { ...publishOpts, templateFill }
         );
         filesByPath.set(path, {
           data: Buffer.from(prepared).toString("base64"),
@@ -7432,7 +7474,7 @@ function buildVercelPublishFiles(project, options = {}) {
     }
   }
 
-  // Editor HTML is always the live entry page.
+  // Live entry page (external modules for template-fill).
   filesByPath.set("index.html", {
     data: Buffer.from(mainPrepared).toString("base64"),
     encoding: "base64",

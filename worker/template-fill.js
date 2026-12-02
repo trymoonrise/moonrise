@@ -1,5 +1,6 @@
 /**
  * Fill moonrise-template file map with business facts + copy JSON.
+ * HTML is personalized server-side so the page is correct without JS.
  */
 "use strict";
 
@@ -30,9 +31,15 @@ function shortBrand(name) {
 }
 
 function mapsEmbedUrl(address, mapsUrl) {
-  const q = cleanText(address || mapsUrl, 300);
-  if (!q) return "";
-  return "https://www.google.com/maps?q=" + encodeURIComponent(q) + "&output=embed";
+  const street = cleanText(address, 300);
+  // Prefer street address; never encode a full Maps URL as q when address exists.
+  if (street) {
+    return "https://maps.google.com/maps?q=" + encodeURIComponent(street) + "&z=16&output=embed";
+  }
+  const fallback = cleanText(mapsUrl, 500);
+  if (!fallback) return "";
+  if (/output=embed/i.test(fallback) && /maps\.google/i.test(fallback)) return fallback;
+  return "https://maps.google.com/maps?q=" + encodeURIComponent(fallback) + "&z=16&output=embed";
 }
 
 function pickAbsolute(...candidates) {
@@ -41,6 +48,25 @@ function pickAbsolute(...candidates) {
     if (/^https?:\/\//i.test(u)) return u;
   }
   return "";
+}
+
+function normalizeHoursRows(hours) {
+  if (!Array.isArray(hours)) return [];
+  return hours
+    .map((row) => {
+      const day = cleanText(row?.days || row?.day || row?.label, 40);
+      const time = cleanText(row?.hours || row?.time || row?.value, 80);
+      if (!day && !time) return null;
+      return { day, time, days: day, hours: time };
+    })
+    .filter(Boolean);
+}
+
+function starString(rating) {
+  const n = Number(rating);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  const filled = Math.max(1, Math.min(5, Math.round(n)));
+  return "★".repeat(filled) + "☆".repeat(5 - filled);
 }
 
 /**
@@ -60,15 +86,12 @@ function buildSiteData(ctx, copy, stockMedia, enrichment) {
 
   const images = stockMedia?.images || {};
   const businessPhoto = pickAbsolute(...(enrichment?.photos || []), ctx?.imageUrl);
-  const heroImage =
-    businessPhoto ||
-    pickAbsolute(images.hero, images.about) ||
-    "assets/hero-barber-1600.jpg";
+  const heroImage = businessPhoto || pickAbsolute(images.hero, images.about);
 
   const serviceImages = [
-    pickAbsolute(images.service1, images.detail1, businessPhoto) || "assets/services/haircut.jpg",
-    pickAbsolute(images.service2, images.detail2, images.about) || "assets/services/fade.jpg",
-    pickAbsolute(images.service3, images.gallery1, images.portrait) || "assets/services/beard.jpg",
+    pickAbsolute(images.service1, images.detail1, businessPhoto, heroImage),
+    pickAbsolute(images.service2, images.detail2, images.about, heroImage),
+    pickAbsolute(images.service3, images.gallery1, images.portrait, heroImage),
   ];
 
   const servicesIn = Array.isArray(copy?.services) ? copy.services : [];
@@ -91,29 +114,28 @@ function buildSiteData(ctx, copy, stockMedia, enrichment) {
     };
   });
 
-  const gallery = [
-    {
-      src: pickAbsolute(images.gallery1, businessPhoto, heroImage) || heroImage,
-      alt: `${name} highlight`,
-      wide: true,
-    },
-    { src: serviceImages[0], alt: `${name} work` },
-    { src: serviceImages[1], alt: `${name} detail` },
-    {
-      src: pickAbsolute(images.gallery2, images.about, serviceImages[2]) || serviceImages[2],
-      alt: `${name} space`,
-    },
-    {
-      src: pickAbsolute(images.gallery3, images.portrait, serviceImages[0]) || serviceImages[0],
-      alt: `${name} team`,
-    },
-  ];
+  const gallerySources = [
+    pickAbsolute(images.gallery1, businessPhoto, heroImage),
+    serviceImages[0],
+    serviceImages[1],
+    pickAbsolute(images.gallery2, images.about, serviceImages[2]),
+    pickAbsolute(images.gallery3, images.portrait, serviceImages[0]),
+  ].filter(Boolean);
+
+  const gallery = gallerySources.map((src, i) => ({
+    src,
+    alt: i === 0 ? `${name} highlight` : `${name} detail`,
+    wide: i === 0,
+  }));
 
   const faqIn = Array.isArray(copy?.faqs) ? copy.faqs : [];
-  const faq = (faqIn.length ? faqIn : []).slice(0, 6).map((item) => ({
-    question: cleanText(item.q || item.question, 120),
-    answer: cleanText(item.a || item.answer, 280),
-  })).filter((item) => item.question && item.answer);
+  const faq = (faqIn.length ? faqIn : [])
+    .slice(0, 6)
+    .map((item) => ({
+      question: cleanText(item.q || item.question, 120),
+      answer: cleanText(item.a || item.answer, 280),
+    }))
+    .filter((item) => item.question && item.answer);
 
   if (!faq.length) {
     faq.push(
@@ -128,6 +150,10 @@ function buildSiteData(ctx, copy, stockMedia, enrichment) {
       {
         question: "What are your hours?",
         answer: cleanText(ctx?.hours, 180) || "Hours are listed under Location & hours when available.",
+      },
+      {
+        question: "Do you take walk-ins?",
+        answer: "Call ahead when you can. Walk-ins depend on the day.",
       }
     );
   }
@@ -153,10 +179,12 @@ function buildSiteData(ctx, copy, stockMedia, enrichment) {
   const ink = cleanText(palette.ink, 20) || "#0a0a0a";
 
   const headline =
-    cleanText(copy?.headline, 80) ||
-    "Your neighborhood business, ready for customers.";
+    cleanText(copy?.headline, 80) || "Your neighborhood business, ready for customers.";
   const ctaLabel = cleanText(copy?.primaryCta, 40) || "Contact us";
   const ctaHref = tel ? `tel:${tel.length === 10 ? "+1" + tel : tel}` : "#visit";
+  const servicesSubtitle =
+    cleanText(copy?.servicesLead || copy?.servicesSubtitle, 160) ||
+    "Pick what you need, or just call — we are ready to help.";
 
   return {
     brand: {
@@ -193,29 +221,36 @@ function buildSiteData(ctx, copy, stockMedia, enrichment) {
       title: `${name}${category && category !== "Local business" ? " · " + category : ""}`,
       description,
       origin: "",
-      ogImage: pickAbsolute(images.hero, businessPhoto) || "assets/og.jpg",
+      ogImage: pickAbsolute(images.hero, businessPhoto, heroImage),
       geoRegion: "",
       geoPlacename: "",
       latitude: "",
       longitude: "",
     },
-    hours: Array.isArray(enrichment?.hours) ? enrichment.hours : [],
+    hours: normalizeHoursRows(enrichment?.hours),
     visitInfo:
       cleanText(copy?.contactLead, 180) ||
       (address
         ? `Visit ${name} at ${address}. Call ahead if you need a specific time.`
         : `Visit ${name} during open hours. Call ahead if you need a specific time.`),
+    footerTagline: cleanText(copy?.footerTagline || copy?.tagline, 120),
+    servicesHeading: "Our services",
+    servicesSubtitle,
+    servicesLabel: "Common requests",
     services,
     gallery,
     reviews: {
-      heading: hasReviews ? "Reviews" : "On the map",
+      heading: "Reviews",
       lead: reviewsLead,
       mapsCtaLabel: mapsUrl ? "Open on Google Maps" : "Get directions",
-      items: reviewItems.map((r) => ({
-        quote: cleanText(r.quote, 320),
-        author: cleanText(r.author, 60) || "Customer",
-        rating: r.rating,
-      })),
+      mapsUrl,
+      items: reviewItems
+        .map((r) => ({
+          quote: cleanText(r.quote, 320),
+          author: cleanText(r.author, 60) || "Customer",
+          rating: Number.isFinite(Number(r.rating)) && Number(r.rating) > 0 ? Number(r.rating) : null,
+        }))
+        .filter((r) => r.quote),
     },
     faq,
   };
@@ -257,7 +292,157 @@ function applyThemeTokens(cssText, siteData) {
   return out;
 }
 
-function patchHtmlDocument(html, siteData) {
+function escapeHtml(value) {
+  return String(value || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function escapeAttr(value) {
+  return escapeHtml(value).replace(/"/g, "&quot;");
+}
+
+function replaceFieldText(html, field, value) {
+  const v = escapeHtml(value);
+  const re = new RegExp(
+    `(<(?:span|a|p|h1|h2|h3|div)[^>]*data-ms-field="${field.replace(/\./g, "\\.")}"[^>]*>)([\\s\\S]*?)(</(?:span|a|p|h1|h2|h3|div)>)`,
+    "i"
+  );
+  return html.replace(re, `$1${v}$3`);
+}
+
+function replaceInnerByAttr(html, attrName, attrValue, innerHtml) {
+  const re = new RegExp(
+    `(<[^>]*\\b${attrName}=["']${attrValue}["'][^>]*>)([\\s\\S]*?)(</[^>]+>)`,
+    "i"
+  );
+  if (!re.test(html)) return html;
+  return html.replace(re, `$1${innerHtml}$3`);
+}
+
+function buildServicesGridHtml(services) {
+  return (services || [])
+    .map(
+      (svc) => `<button type="button" class="browse-item" data-service="${escapeAttr(svc.id)}" aria-haspopup="dialog">
+              <span class="browse-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/></svg>
+              </span>
+              <span>${escapeHtml(svc.label || svc.title || "Service")}</span>
+              <span class="browse-arrow" aria-hidden="true"></span>
+            </button>`
+    )
+    .join("\n");
+}
+
+function buildServiceCatalogHtml(services) {
+  const articles = (services || [])
+    .map((svc) => {
+      const points = (svc.points || [])
+        .map((p) => `<li>${escapeHtml(p)}</li>`)
+        .join("\n              ");
+      return `<article>
+            <h4>${escapeHtml(svc.title || svc.label || "Service")}</h4>
+            <p>${escapeHtml(svc.copy || "")}</p>
+            <ul>
+              ${points}
+            </ul>
+          </article>`;
+    })
+    .join("\n");
+  return `<h3>Service details</h3>\n${articles}`;
+}
+
+function buildFooterServicesHtml(services) {
+  return (services || [])
+    .map(
+      (svc) =>
+        `<li><a href="#services">${escapeHtml(svc.label || svc.title || "Service")}</a></li>`
+    )
+    .join("\n          ");
+}
+
+function buildGalleryHtml(gallery) {
+  return (gallery || [])
+    .map((item, i) => {
+      const wide = item.wide || i === 0;
+      const w = wide ? 1000 : 600;
+      const h = wide ? 664 : 600;
+      return `<figure class="gallery-item${wide ? " gallery-item-wide" : ""}">
+            <img src="${escapeAttr(item.src || "")}" alt="${escapeAttr(item.alt || "")}" width="${w}" height="${h}" loading="lazy" decoding="async" />
+          </figure>`;
+    })
+    .join("\n");
+}
+
+function buildReviewsTrackHtml(items) {
+  return (items || [])
+    .map((item) => {
+      const author = cleanText(item.author, 60) || "Customer";
+      const initial = author.charAt(0).toUpperCase() || "?";
+      const stars = starString(item.rating);
+      const starsHtml = stars
+        ? `<span class="stars" aria-hidden="true">${escapeHtml(stars)}</span>`
+        : `<span class="stars" aria-hidden="true" hidden></span>`;
+      return `<article class="review-slide" data-carousel-slide>
+              <p class="review-quote">${escapeHtml(item.quote || "")}</p>
+              <footer class="review-author">
+                <span class="review-slide-avatar" aria-hidden="true">${escapeHtml(initial)}</span>
+                <span class="review-author-meta">
+                  <span class="review-author-name">${escapeHtml(author)}</span>
+                  ${starsHtml}
+                </span>
+              </footer>
+            </article>`;
+    })
+    .join("\n");
+}
+
+function buildHoursHtml(hours) {
+  return (hours || [])
+    .map((row) => {
+      const day = row.days || row.day || "";
+      const time = row.hours || row.time || "";
+      return `<li><span>${escapeHtml(day)}</span><span>${escapeHtml(time)}</span></li>`;
+    })
+    .join("\n");
+}
+
+function buildFaqHtml(faq) {
+  const items = faq || [];
+  const mid = Math.ceil(items.length / 2) || 1;
+  const cols = [items.slice(0, mid), items.slice(mid)];
+  return cols
+    .map((colItems, colIndex) => {
+      const inner = colItems
+        .map((item, i) => {
+          const idx = colIndex * mid + i + 1;
+          return `<div class="faq-item">
+                <button type="button" class="faq-trigger" aria-expanded="false" id="faq-btn-${idx}" aria-controls="faq-panel-${idx}">
+                  <span class="faq-chevron" aria-hidden="true"></span>
+                  ${escapeHtml(item.question || "")}
+                </button>
+                <div class="faq-answer" id="faq-panel-${idx}" role="region" aria-labelledby="faq-btn-${idx}">
+                  <div class="faq-answer-inner">
+                    <p>${escapeHtml(item.answer || "")}</p>
+                  </div>
+                </div>
+              </div>`;
+        })
+        .join("\n");
+      return `<div class="faq-col">\n${inner}\n            </div>`;
+    })
+    .join("\n");
+}
+
+function stripTemplateJsonLd(html) {
+  return String(html || "").replace(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/gi, "");
+}
+
+/**
+ * Apply full siteData personalization into template HTML without relying on client bind.
+ */
+function applySiteDataToHtml(html, siteData) {
   let out = String(html || "");
   const title = cleanText(siteData?.seo?.title || siteData?.brand?.name, 120);
   const desc = cleanText(siteData?.seo?.description || siteData?.brand?.description, 280);
@@ -265,6 +450,17 @@ function patchHtmlDocument(html, siteData) {
   const heroImg = cleanText(siteData?.hero?.image, 900);
   const ogImage = cleanText(siteData?.seo?.ogImage || heroImg, 900);
   const theme = siteData?.theme?.primary || "#0a0a0a";
+  const phone = cleanText(siteData?.contact?.phone, 40);
+  const tel = cleanText(siteData?.contact?.phoneTel, 40) || phoneTel(phone);
+  const email = cleanText(siteData?.contact?.email, 120);
+  const address = cleanText(siteData?.contact?.address, 200);
+  const mapsUrl = cleanText(siteData?.contact?.mapsUrl, 500);
+  const embed =
+    cleanText(siteData?.contact?.mapsEmbedUrl, 900) || mapsEmbedUrl(address, mapsUrl);
+  const phoneHref = tel ? `tel:+${tel.replace(/^\+/, "")}` : "#visit";
+  const emailHref = email ? `mailto:${email}` : "#";
+  const mapsHref = mapsUrl || "#visit";
+  const ctaHref = cleanText(siteData?.hero?.ctaHref, 120) || phoneHref;
 
   if (title) {
     out = out.replace(/<title>[^<]*<\/title>/i, `<title>${escapeHtml(title)}</title>`);
@@ -289,10 +485,16 @@ function patchHtmlDocument(html, siteData) {
     /(<meta\s+property="og:description"\s+content=")[^"]*(")/i,
     `$1${escapeAttr(desc)}$2`
   );
-  out = out.replace(
-    /(<meta\s+property="og:image"\s+content=")[^"]*(")/i,
-    `$1${escapeAttr(ogImage)}$2`
-  );
+  if (ogImage) {
+    out = out.replace(
+      /(<meta\s+property="og:image"\s+content=")[^"]*(")/i,
+      `$1${escapeAttr(ogImage)}$2`
+    );
+    out = out.replace(
+      /(<meta\s+name="twitter:image"\s+content=")[^"]*(")/i,
+      `$1${escapeAttr(ogImage)}$2`
+    );
+  }
   out = out.replace(
     /(<meta\s+name="twitter:title"\s+content=")[^"]*(")/i,
     `$1${escapeAttr(title)}$2`
@@ -301,16 +503,12 @@ function patchHtmlDocument(html, siteData) {
     /(<meta\s+name="twitter:description"\s+content=")[^"]*(")/i,
     `$1${escapeAttr(desc)}$2`
   );
-  out = out.replace(
-    /(<meta\s+name="twitter:image"\s+content=")[^"]*(")/i,
-    `$1${escapeAttr(ogImage)}$2`
-  );
 
-  // Hero image: absolute stock/business URL, and drop relative srcset that 404s.
+  // Discovery / Moonrise injects LocalBusiness JSON-LD — drop template stub graph.
+  out = stripTemplateJsonLd(out);
+
   if (heroImg) {
-    const heroAlt = escapeAttr(
-      cleanText(siteData?.hero?.imageAlt || name || "Business", 120)
-    );
+    const heroAlt = escapeAttr(cleanText(siteData?.hero?.imageAlt || name || "Business", 120));
     const srcset = cleanText(siteData?.hero?.imageSrcset, 1200);
     out = out.replace(/<img\b[^>]*data-ms-hero-image[^>]*>/i, (tag) => {
       let next = tag;
@@ -336,54 +534,152 @@ function patchHtmlDocument(html, siteData) {
       next = next.replace(/\s+imagesizes=(["'])[\s\S]*?\1/i, "");
       return next;
     });
+  } else {
+    out = out.replace(/<img\b[^>]*data-ms-hero-image[^>]*>/i, (tag) =>
+      tag.replace(/\s+srcset=(["'])[\s\S]*?\1/i, "")
+    );
   }
 
-  // Static text hooks for no-JS / first paint.
   out = replaceFieldText(out, "brand.logoText", siteData?.brand?.logoText || name);
   out = replaceFieldText(out, "brand.name", name);
   out = replaceFieldText(out, "brand.legalName", siteData?.brand?.legalName || name);
   out = replaceFieldText(out, "hero.headline", siteData?.hero?.headline || "");
   out = replaceFieldText(out, "hero.ctaLabel", siteData?.hero?.ctaLabel || "Contact us");
-  out = replaceFieldText(out, "contact.phone", siteData?.contact?.phone || "");
-  out = replaceFieldText(out, "contact.address", siteData?.contact?.address || "");
+  out = replaceFieldText(out, "contact.phone", phone);
+  out = replaceFieldText(out, "contact.email", email);
+  out = replaceFieldText(out, "contact.address", address);
   out = replaceFieldText(out, "visit.info", siteData?.visitInfo || "");
+  out = replaceFieldText(out, "footer.tagline", siteData?.footerTagline || "");
+  out = replaceFieldText(out, "services.heading", siteData?.servicesHeading || "Our services");
+  out = replaceFieldText(out, "services.subtitle", siteData?.servicesSubtitle || "");
+  out = replaceFieldText(out, "services.label", siteData?.servicesLabel || "Common requests");
   out = replaceFieldText(out, "reviews.heading", siteData?.reviews?.heading || "Reviews");
   out = replaceFieldText(out, "reviews.lead", siteData?.reviews?.lead || "");
+  out = replaceFieldText(out, "reviews.mapsCtaLabel", siteData?.reviews?.mapsCtaLabel || "Open on Google Maps");
 
-  if (!siteData?.reviews?.items?.length) {
+  // Href hooks
+  out = out.replace(
+    /(<a\b[^>]*data-ms-field=["']hero\.ctaHref["'][^>]*href=["'])[^"']*(["'])/gi,
+    `$1${escapeAttr(ctaHref)}$2`
+  );
+  out = out.replace(
+    /(<a\b[^>]*data-ms-field=["']contact\.phoneHref["'][^>]*href=["'])[^"']*(["'])/gi,
+    `$1${escapeAttr(phoneHref)}$2`
+  );
+  out = out.replace(
+    /(<a\b[^>]*data-ms-field=["']contact\.emailHref["'][^>]*href=["'])[^"']*(["'])/gi,
+    `$1${escapeAttr(emailHref)}$2`
+  );
+  out = out.replace(
+    /(<a\b[^>]*data-ms-field=["']contact\.mapsHref["'][^>]*href=["'])[^"']*(["'])/gi,
+    `$1${escapeAttr(mapsHref)}$2`
+  );
+
+  // Generic tel/mailto CTAs in template
+  if (tel) {
+    out = out.replace(/href=["']tel:[^"']*["']/gi, `href="${escapeAttr(phoneHref)}"`);
+  }
+  if (email) {
+    out = out.replace(/href=["']mailto:[^"']*["']/gi, `href="${escapeAttr(emailHref)}"`);
+  }
+
+  const services = siteData?.services || [];
+  out = replaceInnerByAttr(out, "data-ms-list", "services", "\n" + buildServicesGridHtml(services) + "\n          ");
+  out = replaceInnerByAttr(
+    out,
+    "data-ms-list",
+    "service-catalog",
+    "\n" + buildServiceCatalogHtml(services) + "\n        "
+  );
+  out = replaceInnerByAttr(
+    out,
+    "data-ms-list",
+    "footer-services",
+    "\n          " + buildFooterServicesHtml(services) + "\n        "
+  );
+
+  const gallery = siteData?.gallery || [];
+  if (gallery.length) {
+    out = replaceInnerByAttr(out, "data-ms-list", "gallery", "\n" + buildGalleryHtml(gallery) + "\n        ");
+    out = out.replace(/(<section\b[^>]*id=["']gallery["'][^>]*)\s+hidden(?:\s+aria-hidden=["']true["'])?/i, "$1");
+  } else {
     out = out.replace(
-      /(<section\b[^>]*id=["']trust["'][^>]*)(>)/i,
+      /(<section\b[^>]*id=["']gallery["'][^>]*)(>)/i,
       `$1 hidden aria-hidden="true"$2`
     );
   }
 
+  const hours = siteData?.hours || [];
+  if (hours.length) {
+    out = replaceInnerByAttr(out, "data-ms-list", "hours", "\n" + buildHoursHtml(hours) + "\n            ");
+    out = out.replace(/(\sdata-ms-hours-wrap)(?:\s+hidden)?/i, "$1");
+  } else {
+    out = out.replace(/(data-ms-hours-wrap)(?![^>]*\bhidden\b)/i, "$1 hidden");
+  }
+
+  const reviewItems = siteData?.reviews?.items || [];
+  out = replaceInnerByAttr(
+    out,
+    "data-ms-list",
+    "reviews",
+    reviewItems.length ? "\n" + buildReviewsTrackHtml(reviewItems) + "\n            " : "\n            "
+  );
+  // Hide carousel only when empty; keep #reviews heading + Maps CTA.
+  if (!reviewItems.length) {
+    out = out.replace(
+      /(<div\b[^>]*class=["'][^"']*review-carousel[^"']*["'][^>]*)(>)/i,
+      (full, open, close) => (/hidden/i.test(open) ? full : `${open} hidden${close}`)
+    );
+  } else {
+    out = out.replace(
+      /(<div\b[^>]*class=["'][^"']*review-carousel[^"']*["'][^>]*)\s+hidden/i,
+      "$1"
+    );
+  }
+  // Never hide the whole reviews section when maps CTA / lead exist.
+  out = out.replace(
+    /(<section\b[^>]*id=["']reviews["'][^>]*)\s+hidden(?:\s+aria-hidden=["']true["'])?/i,
+    "$1"
+  );
+  // Legacy mistaken #trust hide from older fills — ensure removed.
+  out = out.replace(
+    /(<section\b[^>]*id=["']trust["'][^>]*)\s+hidden(?:\s+aria-hidden=["']true["'])?/i,
+    "$1"
+  );
+
+  const faq = siteData?.faq || [];
+  if (faq.length) {
+    out = replaceInnerByAttr(out, "data-ms-list", "faq", "\n" + buildFaqHtml(faq) + "\n          ");
+  }
+
+  // Map iframe — street address embed, never Seattle placeholder.
+  out = out.replace(/<iframe\b[^>]*id=["']visit-map-frame["'][^>]*>[\s\S]*?<\/iframe>/i, (tag) => {
+    let next = tag;
+    const src = embed || "about:blank";
+    if (/\ssrc=/i.test(next)) {
+      next = next.replace(/\s+src=(["'])[\s\S]*?\1/i, ` src="${escapeAttr(src)}"`);
+    } else {
+      next = next.replace(/<iframe\b/i, `<iframe src="${escapeAttr(src)}"`);
+    }
+    next = next.replace(
+      /\s+title=(["'])[\s\S]*?\1/i,
+      ` title="${escapeAttr((name || "Business") + " on Google Maps")}"`
+    );
+    return next;
+  });
+
   return out;
 }
 
-function escapeHtml(value) {
-  return String(value || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-}
-
-function escapeAttr(value) {
-  return escapeHtml(value).replace(/"/g, "&quot;");
-}
-
-function replaceFieldText(html, field, value) {
-  const v = escapeHtml(value);
-  const re = new RegExp(
-    `(<(?:span|a|p|h1|h2|h3|div)[^>]*data-ms-field="${field.replace(/\./g, "\\.")}"[^>]*>)([\\s\\S]*?)(</(?:span|a|p|h1|h2|h3|div)>)`,
-    "i"
-  );
-  return html.replace(re, `$1${v}$3`);
+/** @deprecated use applySiteDataToHtml */
+function patchHtmlDocument(html, siteData) {
+  return applySiteDataToHtml(html, siteData);
 }
 
 /**
- * Inline local CSS/JS into HTML so editor srcdoc preview works without blob rewrite.
+ * Inline local CSS into HTML. JS stays as external module src (preview uses blob map).
  */
-function inlineLocalAssets(html, files) {
+function inlineLocalCssOnly(html, files) {
   let out = String(html || "");
   const readText = (rel) => {
     const key = String(rel || "").replace(/^\.\//, "");
@@ -403,6 +699,22 @@ function inlineLocalAssets(html, files) {
       return `<style data-ms-inline="${escapeAttr(path)}">\n${css}\n</style>`;
     }
   );
+
+  return out;
+}
+
+/**
+ * Legacy full inline (CSS+JS). Kept for tests; generate path no longer uses inlined modules.
+ */
+function inlineLocalAssets(html, files) {
+  let out = inlineLocalCssOnly(html, files);
+  const readText = (rel) => {
+    const key = String(rel || "").replace(/^\.\//, "");
+    const entry = files[key];
+    if (!entry) return "";
+    if (entry.encoding === "base64" || entry.binary) return "";
+    return String(entry.content || "");
+  };
 
   out = out.replace(
     /<script\b([^>]*)\bsrc=["']([^"']+)["']([^>]*)>\s*<\/script>/gi,
@@ -442,7 +754,6 @@ function fillTemplateFiles(templateFiles, ctx, copy, stockMedia, enrichment) {
     binary: false,
   };
 
-  // Keep services-data in sync if present (re-export style).
   if (files["js/services-data.js"]) {
     files["js/services-data.js"] = {
       content: `export { services, siteData as default } from "./site-data.js";\n`,
@@ -462,29 +773,27 @@ function fillTemplateFiles(templateFiles, ctx, copy, stockMedia, enrichment) {
   for (const page of ["index.html", "privacy.html", "terms.html", "404.html"]) {
     if (!files[page]) continue;
     files[page] = {
-      content: patchHtmlDocument(fileEntryContent(files[page]), siteData),
+      content: applySiteDataToHtml(fileEntryContent(files[page]), siteData),
       encoding: "utf8",
       binary: false,
     };
   }
 
   const indexHtml = fileEntryContent(files["index.html"]);
-  const previewHtml = inlineLocalAssets(indexHtml, files);
+  // CSS-only inline fallback for environments without siteFiles; JS stays external.
+  const previewHtml = inlineLocalCssOnly(indexHtml, files);
 
   return { files, siteData, previewHtml, indexHtml };
 }
 
 /**
  * Flatten filled files into a JSON-safe siteFiles map for projects.business_context.
- * Text stays as string; binary stays { content, encoding: 'base64' }.
  */
 function siteFilesForStorage(files) {
   const out = {};
   for (const [path, entry] of Object.entries(files || {})) {
     if (!entry) continue;
     if (entry.binary || entry.encoding === "base64") {
-      // Skip large binaries from DB context — publish uses absolute stock URLs;
-      // keep small icons/fonts under ~80KB base64 (~60KB decoded).
       const b64 = String(entry.content || "");
       if (b64.length > 110_000) continue;
       out[path] = { content: b64, encoding: "base64" };
@@ -497,7 +806,6 @@ function siteFilesForStorage(files) {
 
 /**
  * Drop relative hero srcset/imagesrcset that shadow absolute stock URLs.
- * Safe to run on already-filled HTML before preview or publish.
  */
 function scrubBrokenRelativeHeroSrcset(html) {
   let out = String(html || "");
@@ -524,6 +832,10 @@ module.exports = {
   fillTemplateFiles,
   siteFilesForStorage,
   inlineLocalAssets,
+  inlineLocalCssOnly,
   patchHtmlDocument,
+  applySiteDataToHtml,
   scrubBrokenRelativeHeroSrcset,
+  mapsEmbedUrl,
+  normalizeHoursRows,
 };
