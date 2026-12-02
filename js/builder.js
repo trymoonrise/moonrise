@@ -8622,6 +8622,7 @@
     syncContactFormWidgetUi();
     syncDiscoveryWidgetUi();
     syncLogoWidgetUi();
+    syncPhotosWidgetUi();
     syncSiteFeatureWidgets();
     syncWatermarkWidgetUi();
     syncCustomDomainWidgetUi();
@@ -10440,6 +10441,395 @@
     });
   }
 
+  let photosReplaceKey = "";
+
+  function setPhotosFeedback(msg, kind) {
+    widgetAnnounce(msg, kind);
+  }
+
+  function escapeHtmlText(value) {
+    return String(value || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function parseSiteDataModule(text) {
+    const m = String(text || "").match(/export\s+const\s+siteData\s*=\s*(\{[\s\S]*?\n\});/);
+    if (!m) return null;
+    try {
+      return JSON.parse(m[1]);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function serializeSiteDataModuleClient(siteData) {
+    const json = JSON.stringify(siteData, null, 2);
+    return (
+      "/**\n * Filled by Moonrise Studio for this business.\n */\nexport const siteData = " +
+      json +
+      ";\n\nexport const services = Object.fromEntries(\n  (siteData.services || []).map((item) => [\n    item.id,\n    {\n      title: item.title,\n      eyebrow: item.eyebrow || \"\",\n      image: item.image || \"\",\n      copy: item.copy || \"\",\n      points: Array.isArray(item.points) ? item.points : [],\n    },\n  ])\n);\n\nexport default siteData;\n"
+    );
+  }
+
+  function rewriteSiteDataInHtml(html, mutator) {
+    let out = String(html || "");
+    const re =
+      /(<script\b[^>]*(?:data-ms-inline=["']js\/site-data\.js["']|src=["'][^"']*site-data\.js["'])[^>]*>)([\s\S]*?)(<\/script>)/i;
+    const inlineRe =
+      /(<script\b[^>]*data-ms-inline=["']js\/site-data\.js["'][^>]*>)([\s\S]*?)(<\/script>)/i;
+    const match = out.match(inlineRe) || out.match(re);
+    if (!match) {
+      // Also rewrite bare inlined modules without data-ms-inline when present.
+      const bare = out.match(
+        /(<script\b[^>]*type=["']module["'][^>]*>)([\s\S]*?export\s+const\s+siteData\s*=\s*\{[\s\S]*?)(<\/script>)/i
+      );
+      if (!bare) return out;
+      const data = parseSiteDataModule(bare[2]);
+      if (!data) return out;
+      mutator(data);
+      return out.replace(bare[0], bare[1] + serializeSiteDataModuleClient(data) + bare[3]);
+    }
+    const data = parseSiteDataModule(match[2]);
+    if (!data) return out;
+    mutator(data);
+    return out.replace(match[0], match[1] + serializeSiteDataModuleClient(data) + match[3]);
+  }
+
+  function patchSiteFilesSiteData(siteFiles, mutator) {
+    if (!siteFiles || typeof siteFiles !== "object") return siteFiles;
+    const raw = siteFiles["js/site-data.js"];
+    const text = typeof raw === "string" ? raw : raw && typeof raw.content === "string" ? raw.content : "";
+    if (!text) return siteFiles;
+    const data = parseSiteDataModule(text);
+    if (!data) return siteFiles;
+    mutator(data);
+    const next = serializeSiteDataModuleClient(data);
+    if (typeof raw === "string") siteFiles["js/site-data.js"] = next;
+    else siteFiles["js/site-data.js"] = { ...raw, content: next, encoding: "utf8" };
+    return siteFiles;
+  }
+
+  function classifySitePhoto(img) {
+    if (!img || img.tagName !== "IMG") return null;
+    if (looksLikeLogoImg(img)) return null;
+    const src = String(img.getAttribute("src") || "").trim();
+    if (!src || src.startsWith("data:image/svg")) return null;
+    if (img.closest("link") || img.width === 1 || img.height === 1) return null;
+
+    if (img.hasAttribute("data-ms-hero-image") || img.classList.contains("hero-media")) {
+      return { section: "Hero", role: "hero", label: "Hero image" };
+    }
+    if (img.closest('[data-ms-list="gallery"], #gallery, .gallery-grid, .gallery')) {
+      return { section: "Gallery", role: "gallery", label: "Gallery photo" };
+    }
+    if (
+      img.closest(
+        '[data-ms-list="services"], #services, .browse-grid, .browse-item, [data-ms-list="service-catalog"], .drawer, #service-drawer'
+      )
+    ) {
+      return { section: "Services", role: "service", label: "Service photo" };
+    }
+    if (img.closest("header, footer, nav, .logo, .brand")) return null;
+    if (img.closest("main, section, article, .hero, #hero, .sheet, .panel")) {
+      return { section: "Other", role: "other", label: "Site photo" };
+    }
+    return { section: "Other", role: "other", label: "Site photo" };
+  }
+
+  function ensurePhotoKeys(doc) {
+    const counts = { hero: 0, service: 0, gallery: 0, other: 0 };
+    const photos = [];
+    Array.from(doc.querySelectorAll("img")).forEach((img) => {
+      const meta = classifySitePhoto(img);
+      if (!meta) return;
+      const idx = counts[meta.role] || 0;
+      counts[meta.role] = idx + 1;
+      let key = String(img.getAttribute("data-ms-photo-key") || "").trim();
+      if (!key) {
+        key = meta.role + "-" + idx;
+        img.setAttribute("data-ms-photo-key", key);
+      }
+      const label =
+        meta.role === "hero"
+          ? "Hero"
+          : meta.role === "service"
+            ? "Service " + (idx + 1)
+            : meta.role === "gallery"
+              ? "Gallery " + (idx + 1)
+              : "Photo " + (idx + 1);
+      photos.push({
+        key,
+        section: meta.section,
+        role: meta.role,
+        index: idx,
+        label,
+        src: String(img.getAttribute("src") || "").trim(),
+        alt: String(img.getAttribute("alt") || "").trim(),
+      });
+    });
+    return photos;
+  }
+
+  function collectSitePhotosFromHtml(html) {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(String(html || ""), "text/html");
+    if (!doc?.documentElement) return { photos: [], html: String(html || "") };
+    const photos = ensurePhotoKeys(doc);
+    return {
+      photos,
+      html: "<!DOCTYPE html>\n" + doc.documentElement.outerHTML,
+    };
+  }
+
+  function applyPhotoMutationToHtml(html, key, mutator) {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(String(html || ""), "text/html");
+    if (!doc?.documentElement) return String(html || "");
+    ensurePhotoKeys(doc);
+    const img = doc.querySelector('img[data-ms-photo-key="' + key.replace(/"/g, "") + '"]');
+    if (!img) return String(html || "");
+    mutator(img, doc);
+    return "<!DOCTYPE html>\n" + doc.documentElement.outerHTML;
+  }
+
+  function syncSiteDataForPhoto(data, photo, nextUrl) {
+    if (!data || !photo) return;
+    if (photo.role === "hero") {
+      if (!data.hero) data.hero = {};
+      data.hero.image = nextUrl || "";
+      data.hero.imageSrcset = "";
+      if (!data.seo) data.seo = {};
+      if (nextUrl) data.seo.ogImage = nextUrl;
+      return;
+    }
+    if (photo.role === "service" && Array.isArray(data.services) && data.services[photo.index]) {
+      data.services[photo.index].image = nextUrl || "";
+      return;
+    }
+    if (photo.role === "gallery" && Array.isArray(data.gallery)) {
+      if (!nextUrl) {
+        data.gallery.splice(photo.index, 1);
+      } else if (data.gallery[photo.index]) {
+        data.gallery[photo.index].src = nextUrl;
+      }
+    }
+  }
+
+  async function persistPhotosHtml(html, { siteDataMutator } = {}) {
+    let nextHtml = String(html || "");
+    if (typeof siteDataMutator === "function") {
+      nextHtml = rewriteSiteDataInHtml(nextHtml, siteDataMutator);
+    }
+    const ctx = { ...(state.project?.business_context || {}) };
+    if (ctx.siteFiles && typeof ctx.siteFiles === "object") {
+      ctx.siteFiles = { ...ctx.siteFiles };
+      if (typeof siteDataMutator === "function") {
+        patchSiteFilesSiteData(ctx.siteFiles, siteDataMutator);
+      }
+      if (ctx.siteFiles["index.html"] != null) {
+        if (typeof ctx.siteFiles["index.html"] === "string") {
+          ctx.siteFiles["index.html"] = nextHtml;
+        } else {
+          ctx.siteFiles["index.html"] = {
+            ...ctx.siteFiles["index.html"],
+            content: nextHtml,
+            encoding: "utf8",
+          };
+        }
+      }
+    }
+    state.html = nextHtml;
+    state.project = { ...(state.project || {}), business_context: ctx, html: nextHtml };
+    if (!state.projectId) return;
+    await persistProjectPatch({ html: nextHtml, business_context: ctx }, { reload: false });
+    if (state.project) {
+      state.project.business_context = ctx;
+      state.project.html = nextHtml;
+    }
+  }
+
+  function syncPhotosWidgetUi() {
+    const list = document.getElementById("lb-photos-list");
+    const empty = document.getElementById("lb-photos-empty");
+    const summary = document.getElementById("lb-photos-summary");
+    if (!list) return;
+
+    if (!state.html || !String(state.html).trim()) {
+      list.innerHTML = "";
+      if (empty) {
+        empty.hidden = false;
+        empty.textContent = "Generate a site first to manage photos.";
+      }
+      if (summary) summary.textContent = "Hero, services, and gallery";
+      return;
+    }
+
+    const collected = collectSitePhotosFromHtml(state.html);
+    const photos = collected.photos;
+    if (empty) {
+      empty.hidden = photos.length > 0;
+      empty.textContent = photos.length ? "" : "No replaceable photos found on this site.";
+    }
+    if (summary) {
+      summary.textContent = photos.length
+        ? photos.length + (photos.length === 1 ? " photo on this site" : " photos on this site")
+        : "Hero, services, and gallery";
+    }
+
+    const order = ["Hero", "Services", "Gallery", "Other"];
+    const groups = {};
+    photos.forEach((p) => {
+      if (!groups[p.section]) groups[p.section] = [];
+      groups[p.section].push(p);
+    });
+
+    list.innerHTML = order
+      .filter((section) => groups[section]?.length)
+      .map((section) => {
+        const items = groups[section]
+          .map((photo) => {
+            const src = escapeHtmlText(photo.src);
+            const thumb = photo.src
+              ? '<img class="ms-lb-photos-thumb" src="' +
+                src +
+                '" alt="" width="56" height="56" loading="lazy">'
+              : '<div class="ms-lb-photos-thumb is-empty">Empty</div>';
+            return (
+              '<div class="ms-lb-photos-item" role="listitem" data-photo-key="' +
+              escapeHtmlText(photo.key) +
+              '">' +
+              thumb +
+              '<div class="ms-lb-photos-meta">' +
+              '<p class="ms-lb-photos-title">' +
+              escapeHtmlText(photo.label) +
+              "</p>" +
+              '<div class="ms-lb-photos-actions">' +
+              '<button type="button" class="ms-btn ms-btn-secondary" data-photo-replace="' +
+              escapeHtmlText(photo.key) +
+              '">Replace</button>' +
+              '<button type="button" class="ms-btn ms-btn-secondary" data-photo-delete="' +
+              escapeHtmlText(photo.key) +
+              '">Delete</button>' +
+              "</div></div></div>"
+            );
+          })
+          .join("");
+        return (
+          '<p class="ms-lb-photos-group-label">' +
+          escapeHtmlText(section) +
+          "</p>" +
+          items
+        );
+      })
+      .join("");
+  }
+
+  async function replaceSitePhoto(key, file) {
+    if (!state.projectId) throw new Error("Generate a site before replacing photos.");
+    if (!state.html) throw new Error("No site HTML to update.");
+    const collected = collectSitePhotosFromHtml(state.html);
+    const photo = collected.photos.find((p) => p.key === key);
+    if (!photo) throw new Error("That photo is no longer on the page.");
+
+    const url = await uploadSiteImage(file);
+    let html = collected.html;
+    html = applyPhotoMutationToHtml(html, key, (img) => {
+      img.setAttribute("src", url);
+      img.removeAttribute("srcset");
+      img.removeAttribute("data-src");
+      img.removeAttribute("data-srcset");
+      if (img.hasAttribute("data-ms-hero-image")) {
+        img.setAttribute("alt", photo.alt || "Business photo");
+      }
+    });
+
+    const mutator = (data) => syncSiteDataForPhoto(data, photo, url);
+    await persistPhotosHtml(html, { siteDataMutator: mutator });
+    writePreviewDocument(state.html);
+    scheduleEditAutosave();
+    setPublishEnabled();
+    syncPhotosWidgetUi();
+    setPhotosFeedback("Photo replaced", "ok");
+    if (liveSiteUrl()) await publish();
+  }
+
+  async function deleteSitePhoto(key) {
+    if (!state.projectId) throw new Error("Generate a site before deleting photos.");
+    if (!state.html) throw new Error("No site HTML to update.");
+    const collected = collectSitePhotosFromHtml(state.html);
+    const photo = collected.photos.find((p) => p.key === key);
+    if (!photo) throw new Error("That photo is no longer on the page.");
+
+    let html = collected.html;
+    html = applyPhotoMutationToHtml(html, key, (img) => {
+      if (photo.role === "hero") {
+        img.removeAttribute("src");
+        img.removeAttribute("srcset");
+        img.setAttribute("alt", "");
+        img.style.display = "none";
+        return;
+      }
+      if (photo.role === "gallery") {
+        const card =
+          img.closest(".gallery-item, figure, .gallery-card, [data-ms-gallery-item]") || img;
+        card.remove();
+        return;
+      }
+      if (photo.role === "service") {
+        img.removeAttribute("src");
+        img.removeAttribute("srcset");
+        img.setAttribute("alt", "");
+        img.style.display = "none";
+        return;
+      }
+      img.remove();
+    });
+
+    const mutator = (data) => syncSiteDataForPhoto(data, photo, "");
+    await persistPhotosHtml(html, { siteDataMutator: mutator });
+    writePreviewDocument(state.html);
+    scheduleEditAutosave();
+    setPublishEnabled();
+    syncPhotosWidgetUi();
+    setPhotosFeedback(photo.role === "hero" ? "Hero photo cleared" : "Photo deleted", "ok");
+    if (liveSiteUrl()) await publish();
+  }
+
+  function bindPhotosWidget() {
+    const list = document.getElementById("lb-photos-list");
+    const fileInput = document.getElementById("lb-photos-file");
+    list?.addEventListener("click", (e) => {
+      const replaceBtn = e.target?.closest?.("[data-photo-replace]");
+      const deleteBtn = e.target?.closest?.("[data-photo-delete]");
+      if (replaceBtn) {
+        photosReplaceKey = String(replaceBtn.getAttribute("data-photo-replace") || "").trim();
+        if (!photosReplaceKey) return;
+        fileInput?.click();
+        return;
+      }
+      if (deleteBtn) {
+        const key = String(deleteBtn.getAttribute("data-photo-delete") || "").trim();
+        if (!key) return;
+        void deleteSitePhoto(key).catch((err) => {
+          setPhotosFeedback(err.message || "Could not delete photo", "error");
+        });
+      }
+    });
+    fileInput?.addEventListener("change", (e) => {
+      const file = e.target?.files?.[0];
+      const key = photosReplaceKey;
+      photosReplaceKey = "";
+      if (fileInput) fileInput.value = "";
+      if (!file || !key) return;
+      void replaceSitePhoto(key, file).catch((err) => {
+        setPhotosFeedback(err.message || "Could not replace photo", "error");
+      });
+    });
+  }
+
   function isUploadSourcedProject(project) {
     if (!project) return false;
     const ctx = project.business_context;
@@ -11022,6 +11412,7 @@
     bindContactFormWidget();
     bindDiscoveryWidget();
     bindLogoWidget();
+    bindPhotosWidget();
     mountSiteFeatureWidgets();
     bindWatermarkWidget();
     bindCustomDomainWidget();

@@ -238,7 +238,7 @@ html[data-ms-mode=dark] #ms-boot .ms-boot-bar{background:rgba(245,245,245,.14)}
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="stylesheet" href="css/fonts.css?v=20261111-selfhost">
   <link rel="stylesheet" href="css/generation-announce.css?v=20261110-durable">
-  <link rel="stylesheet" href="css/studio.css?v=20261201-widget-btns2">
+  <link rel="stylesheet" href="css/studio.css?v=20261202-photos-widget">
   <link rel="stylesheet" href="css/studio-motion.css?v=20260924-static-nav">
 <link rel="stylesheet" href="css/studio-ui.css?v=20261201-widget-btns2">
 <link rel="stylesheet" href="css/studio-mono.css?v=20261108-dark">
@@ -398,6 +398,29 @@ html[data-ms-mode=dark] #ms-boot .ms-boot-bar{background:rgba(245,245,245,.14)}
                     <div class="ms-lb-logo-history-row" id="lb-logo-history-row" role="list"></div>
                   </div>
                   <p class="ms-muted ms-lb-widget-hint" id="lb-logo-feedback"></p>
+                </div>
+              </div>
+            </div>
+
+            <div class="ms-lb-widget" id="lb-photos-widget">
+              <div class="ms-lb-widget-head">
+                <div class="ms-lb-widget-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+                </div>
+                <div class="ms-lb-widget-copy">
+                  <h3>Photos</h3>
+                  <p class="ms-muted" id="lb-photos-summary">Hero, services, and gallery</p>
+                </div>
+                <button type="button" class="ms-lb-widget-disclose" aria-expanded="false" aria-controls="lb-photos-body" aria-label="Show Photos details">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
+              </div>
+              <div class="ms-lb-widget-body" id="lb-photos-body" aria-hidden="true">
+                <div class="ms-lb-widget-body-inner">
+                  <p class="ms-muted ms-lb-widget-hint" id="lb-photos-hint">Replace or remove pictures used across the site. Changes save to this project and apply on the next publish.</p>
+                  <input type="file" id="lb-photos-file" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
+                  <div class="ms-lb-photos-list" id="lb-photos-list" role="list"></div>
+                  <p class="ms-muted ms-lb-widget-hint" id="lb-photos-empty" hidden>Generate a site first to manage photos.</p>
                 </div>
               </div>
             </div>
