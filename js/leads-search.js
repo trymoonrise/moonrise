@@ -111,6 +111,7 @@
   let mapScanFrameId = 0;
   let mapScanFramedId = 0;
   let mapIdlePreloadTimer = null;
+  let lastMapStageSize = { w: 0, h: 0 };
 
   function readAreaPref() {
     try {
@@ -577,7 +578,9 @@
     }
     try {
       // Always re-prompt the browser - do not reuse a prior denial.
-      const coords = await ensureUserLocation({ fresh: true, fly: !!MAP_UI, quiet: true });
+      // When autoSearch hands off to findNearbyLeads, that path owns the one camera frame.
+      const shouldFly = opts.fly !== false && !!MAP_UI && !willSearch;
+      const coords = await ensureUserLocation({ fresh: true, fly: shouldFly, quiet: true });
       if (token !== areaRequestToken) return false;
       userCoords = coords;
       inMyArea = true;
@@ -1798,6 +1801,8 @@
       resultsPanel.hidden = false;
       if (firstOpen) {
         resultsPanel.classList.remove("is-sheet-open");
+        // Peek on first open so the map stays large enough to pan after a scan.
+        if (isMobileSheetLayout()) setSheetSnap(0);
         // Two frames: paint off-screen, then ease up into view.
         window.requestAnimationFrame(() => {
           window.requestAnimationFrame(() => {
@@ -1950,7 +1955,8 @@
     resultsPanel.style.setProperty("--lf-sheet-h", next + "px");
     const stage = document.querySelector(".ms-lf-map-stage");
     stage?.style?.setProperty("--lf-sheet-h", next + "px");
-    if (!opts.dragging) scheduleMapInvalidate();
+    // Sheet overlays the map — height changes do not resize the map container.
+    // Calling resize() here interrupted dragPan right after a scan.
   }
 
   function setSheetSnap(index, options) {
@@ -2225,7 +2231,8 @@
     );
 
     syncSheetLayoutVars();
-    setSheetSnap(1);
+    // Peek leaves most of the map free to pan after a scan.
+    setSheetSnap(0);
   }
 
   function renderLoadingSkeletonRow() {
@@ -3224,9 +3231,8 @@
         : areaRequestToken;
     mapScanFrameId += 1;
     mapScanFramedId = 0;
-    // Keep the camera if the user already panned during locate; otherwise allow one auto-frame.
-    if (mapUserNavigated) mapScanFramedId = mapScanFrameId;
-    else mapUserNavigated = false;
+    // Fresh Scan gets one auto-frame. A user pan after this still wins via noteUserNav.
+    mapUserNavigated = false;
 
     setFindBusy(true, "near");
     if (!opts.fromAreaToggle) showLoadingCards();
@@ -3234,7 +3240,8 @@
 
     try {
     if (!userCoords) {
-      const ok = await enableInMyArea({ autoSearch: false });
+      // fly:false — this function frames the camera once below.
+      const ok = await enableInMyArea({ autoSearch: false, fly: false });
       // Nested enableInMyArea bumps areaRequestToken - follow the latest scan id.
       token = areaRequestToken;
       if (!ok || !userCoords) {
@@ -3264,6 +3271,7 @@
     hideAllSuggests();
     resetDisplayLimit();
     resetLeadReveals();
+    // Single camera frame for this scan. Do not ease again after markers paint.
     flyToUserLocation(userCoords);
 
     let leads = [];
@@ -3442,8 +3450,8 @@
     }
     mapScanFrameId += 1;
     mapScanFramedId = 0;
-    if (mapUserNavigated) mapScanFramedId = mapScanFrameId;
-    else mapUserNavigated = false;
+    // Fresh Scan gets one auto-frame. A user pan after this still wins via noteUserNav.
+    mapUserNavigated = false;
 
     const opts = options && typeof options === "object" ? options : {};
     const normalized = normalizeSearchInputs(typeInput?.value || "", locationInput?.value || "");
@@ -4106,6 +4114,14 @@
     if (mapResizeTimer) window.clearTimeout(mapResizeTimer);
     mapResizeTimer = window.setTimeout(() => {
       mapResizeTimer = null;
+      const stage = document.querySelector(".ms-lf-map-stage");
+      const w = Math.round(stage?.clientWidth || 0);
+      const h = Math.round(stage?.clientHeight || 0);
+      // Skip no-op resizes — they cancel an in-progress pan.
+      if (w > 0 && h > 0 && w === lastMapStageSize.w && h === lastMapStageSize.h) {
+        return;
+      }
+      lastMapStageSize = { w, h };
       try {
         lfMap.resize();
       } catch (_) {
@@ -4180,6 +4196,7 @@
         /* ignore */
       }
       const noteUserNav = (ev) => {
+        // Only real pointer/wheel/touch gestures — ignore our own easeTo/fitBounds.
         if (!(ev && ev.originalEvent)) return;
         // Kill any in-flight easeTo/fitBounds so the user's pan is not rubber-banded.
         try {
@@ -4188,11 +4205,14 @@
           /* ignore */
         }
         mapUserNavigated = true;
+        if (mapScanFrameId) mapScanFramedId = mapScanFrameId;
       };
       lfMap.on("dragstart", noteUserNav);
       lfMap.on("zoomstart", noteUserNav);
       lfMap.on("rotatestart", noteUserNav);
       lfMap.on("pitchstart", noteUserNav);
+      // movestart fires earlier than dragstart on some touch paths.
+      lfMap.on("movestart", noteUserNav);
       if (window.innerWidth > 900) {
         lfMap.addControl(
           new maplibregl.NavigationControl({ showCompass: false, visualizePitch: false }),
@@ -4310,29 +4330,45 @@
       return;
     }
 
-    lfMarkerById.forEach((marker) => {
+    // Diff markers in place so progressive scrape/enrichment does not rebuild
+    // the whole layer (that jank made the map feel stuck while panning).
+    const nextIds = new Set(withCoords.map((row) => row.id).filter(Boolean));
+    lfMarkerById.forEach((marker, id) => {
+      if (nextIds.has(id)) return;
       try {
         marker.remove();
       } catch (_) {
         /* ignore */
       }
+      lfMarkerById.delete(id);
     });
-    lfMarkerById = new Map();
+
     const bounds = new maplibregl.LngLatBounds();
     let pointCount = 0;
     withCoords.forEach(({ lead, coords, id }) => {
-      const element = createBusinessMarkerElement(id === selectedLeadId);
-      element.title = displayName(lead);
-      element.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        revealResults();
-        selectLeadOnMap(id, { scrollCard: true });
-      });
-      const marker = new maplibregl.Marker({ element, anchor: "bottom" })
-        .setLngLat([coords.lng, coords.lat])
-        .addTo(lfMap);
-      lfMarkerById.set(id, marker);
+      if (!id) return;
+      let marker = lfMarkerById.get(id);
+      if (marker) {
+        try {
+          marker.setLngLat([coords.lng, coords.lat]);
+        } catch (_) {
+          /* ignore */
+        }
+        setMarkerSelected(marker, id === selectedLeadId);
+      } else {
+        const element = createBusinessMarkerElement(id === selectedLeadId);
+        element.title = displayName(lead);
+        element.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          revealResults();
+          selectLeadOnMap(id, { scrollCard: true });
+        });
+        marker = new maplibregl.Marker({ element, anchor: "bottom" })
+          .setLngLat([coords.lng, coords.lat])
+          .addTo(lfMap);
+        lfMarkerById.set(id, marker);
+      }
       bounds.extend([coords.lng, coords.lat]);
       pointCount += 1;
     });
@@ -4350,11 +4386,11 @@
       return;
     }
     try {
+      // Instant frame — never animate under the user's fingers after results land.
       if (pointCount === 1) {
-        lfMap.easeTo({
+        lfMap.jumpTo({
           center: bounds.getCenter(),
           zoom: Math.max(lfMap.getZoom(), 13),
-          duration: 0,
         });
       } else {
         lfMap.fitBounds(bounds, { padding: 48, maxZoom: 14, duration: 0 });
@@ -4372,17 +4408,24 @@
     if (mapScanFrameId > 0 && mapScanFramedId === mapScanFrameId) return;
     if (typeof lfMap.dragPan?.isActive === "function" && lfMap.dragPan.isActive()) {
       mapUserNavigated = true;
+      if (mapScanFrameId) mapScanFramedId = mapScanFrameId;
       return;
     }
     const lng = Number(coords.lng);
     const lat = Number(coords.lat);
     if (!Number.isFinite(lng) || !Number.isFinite(lat)) return;
-    const reduce = motionReduced();
-    lfMap.easeTo({
-      center: [lng, lat],
-      zoom: 13,
-      duration: reduce ? 0 : 700,
-    });
+    // Instant recenter — a long easeTo was fighting the first pan after Scan.
+    try {
+      lfMap.stop?.();
+      lfMap.jumpTo({ center: [lng, lat], zoom: 13 });
+    } catch (_) {
+      try {
+        lfMap.easeTo({ center: [lng, lat], zoom: 13, duration: 0 });
+      } catch (_) {
+        /* ignore */
+      }
+    }
+    // Mark this scan framed so marker paints / a second locate cannot ease again.
     if (mapScanFrameId) mapScanFramedId = mapScanFrameId;
     if (userLocationMarker) {
       userLocationMarker.setLngLat([lng, lat]);
@@ -4685,6 +4728,15 @@
       selectLeadOnMap(card.getAttribute("data-lead-id") || "", { scrollCard: false });
       const marker = lfMarkerById.get(card.getAttribute("data-lead-id") || "");
       if (marker && lfMap && typeof marker.getLngLat === "function") {
+        // Never steal the camera while the user is already dragging the map.
+        if (typeof lfMap.dragPan?.isActive === "function" && lfMap.dragPan.isActive()) {
+          return;
+        }
+        try {
+          lfMap.stop?.();
+        } catch (_) {
+          /* ignore */
+        }
         lfMap.easeTo({
           center: marker.getLngLat(),
           duration: motionReduced() ? 0 : 450,
