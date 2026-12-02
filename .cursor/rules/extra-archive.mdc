@@ -13,6 +13,6 @@ Anything else belongs in `extra/` (local archive, gitignored). Examples: sibling
 
 - Before adding a new top-level folder or loose root file, ask: does Moonrise import, serve, deploy, or document this as part of the product? If no, put it in `extra/`.
 - When you discover unused root items, move them into `extra/` (do not delete unless the user asks). Use a clear name; if `extra/<name>` already exists, use a distinct suffix.
-- Do not move product paths: `css/`, `js/`, `worker/`, `api/`, `supabase/`, `brain/`, `assets/`, `docs/`, `presets/`, `watermark/`, `scripts/`, `tests/`, public HTML pages the app links to, or deploy/config at the root (`.git`, `.cursor`, `.agents`, `package.json`, `vercel.json`, etc.).
+- Do not move product paths: `css/`, `js/`, `worker/`, `api/`, `supabase/`, `brain/`, `assets/`, `docs/`, `presets/`, `watermark/`, `scripts/`, `tests/`, `leadfinder/` (Render search service), public HTML pages the app links to, or deploy/config at the root (`.git`, `.cursor`, `.agents`, `package.json`, `vercel.json`, etc.).
 - Prefer lowercase `extra/` to match the existing archive folder. Keep `Extra/` / `extra/` listed in `.gitignore`.
 - Never commit secrets from archived projects. Never mention other product brands in Moonrise UI or release notes just because they live under `extra/`.

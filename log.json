@@ -3,6 +3,31 @@
   "product": "Moonrise",
   "updates": [
     {
+      "version": "3.3.7",
+      "date": "2026-12-02",
+      "title": "Full redeploy busts studio cache; leadfinder restored",
+      "sections": [
+        {
+          "heading": "Studio",
+          "fixes": [
+            "Editor and builder script cache-busts refresh so brochure Social sections and footer Follow load instead of an old cached bundle."
+          ]
+        },
+        {
+          "heading": "Leadfinder",
+          "fixes": [
+            "Leadfinder search sources are back in the repo root so Render can build and redeploy the live search service."
+          ]
+        },
+        {
+          "heading": "Worker",
+          "added": [
+            "Production update runs sync last-commit so the live studio reports the shipped SHA."
+          ]
+        }
+      ]
+    },
+    {
       "version": "3.3.6",
       "date": "2026-12-02",
       "title": "Template sync heals media; brochure connected services",

@@ -1,1 +1,6 @@
-{"committedAt":"2026-11-10T20:58:15Z","message":"Ship v3.1.1: UI Library adds scroll effects.","repo":"trymoonrise/moonrise","sha":"524921579d408942538c40ee3ed67f4c1e3d301f"}
+{
+  "repo": "trymoonrise/moonrise",
+  "sha": "c7368d2875f78ca89a5d45233facaf52e2463c2d",
+  "committedAt": "2026-12-02T00:30:54-08:00",
+  "message": "Full redeploy busts studio cache; leadfinder restored"
+}

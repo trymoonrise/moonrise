@@ -9,7 +9,8 @@ const root = path.join(__dirname, "..", "..");
 const outFile = path.join(root, "assets", "last-commit.json");
 
 function git(args) {
-  return execFileSync("git", args, {
+  const safeRoot = root.replace(/\\/g, "/");
+  return execFileSync("git", ["-c", "safe.directory=" + safeRoot].concat(args), {
     cwd: root,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],

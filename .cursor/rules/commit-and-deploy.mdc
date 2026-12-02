@@ -1,5 +1,5 @@
 ---
-description: On every commit, update, or deploy request, bump Moonrise version, update the brain log, commit, push, publish the GitHub Release, and redeploy Vercel production
+description: On every commit, update, or deploy request, bump Moonrise version, update the brain log, commit, push, publish the GitHub Release, and fully redeploy every production service
 alwaysApply: true
 ---
 
@@ -7,7 +7,7 @@ alwaysApply: true
 
 Whenever the user asks to **commit**, **update**, **push**, **release**, or **deploy** Moonrise / trymoonrise.com, raise the version first, then ship that same source. Do this before you tell the user the update is done. Do not wait to be asked for the version bump. Do not ship two commits on the same version.
 
-Follow the same discipline as sibling MasterVault products: brain log → notes → commit → push → GitHub Release → production deploy.
+Follow the same discipline as sibling MasterVault products: brain log → notes → commit → push → GitHub Release → full production redeploy of every Moonrise service.
 
 Prefer working directory `D:\MasterVault\Moonrise` (or `E:\…` when that drive is present). Load secrets from `accesstokens.env` at the repo root (never print tokens; never commit that file). Fall back to `worker/.env` only for keys missing from accesstokens.env.
 
@@ -17,16 +17,20 @@ Versions use base-10 rollup: `MAJOR.MINOR.PATCH` where patch is 0–9 and minor 
 - `log.json`: this commit's notes go on a **new top entry** for that version, dated today. Leave shipped versions as they are. If the top entry is still the shipped version, add the new entry and move the unreleased notes into it. Run `npm run notes` so `brain/releases.json` and `assets/releases.json` match.
 
 1. Raise the version. Add unlogged changes to the new `log.json` entry under `added` or `fixes` (headings from the brain-log rule), then run `npm run notes`.
-2. Smoke-check public or studio surfaces when UI changed.
-3. Commit source, brain log, and rendered release notes together from `D:\MasterVault\Moonrise`. Never commit `accesstokens.env`, `.env`, or secrets. Prefer `D:\MasterVault\Moonrise`. If git reports dubious ownership, pass `-c safe.directory=D:/MasterVault/Moonrise` on the command. Do not change git config.
-4. Commit message format: `{title}` only (example: `Private product license, docs search, and honest security.`). Do not put the version in the commit subject — version appears on the GitHub Release (`Moonrise v{version}` / tag `v{version}`). No `Ship` prefix. Title comes from the new `log.json` entry; keep the body concise and why-focused. Follow git safety rules.
-5. Push when the user asked to push, update, or deploy. Remote is `moonrise` → `https://github.com/trymoonrise/moonrise.git` (create / fix if missing). Use `GITHUB_TOKEN` / `GH_TOKEN` from `accesstokens.env` when `gh` is not signed in; never print the token.
-6. After every successful **push** to GitHub, publish the matching GitHub Release so notes appear under the repo **Releases** tab: run `npm run notes` then `npm run release:github`. Set `GITHUB_RELEASE_TARGET` to the pushed commit SHA when useful. Do not skip this when a token is available.
-7. On **update**, **push**, or **deploy**, publish production from that same commit:
-   - **Vercel production** (required for site changes): from `D:\MasterVault\Moonrise`, run `npx vercel --prod --yes` with `VERCEL_TOKEN` from `accesstokens.env` (never print it). Confirm `https://trymoonrise.com` serves this commit.
-   - **GitHub Release** (required): step 6.
-8. Report the version, commit summary, GitHub Release URL, and `https://trymoonrise.com`.
+2. When Studio JS/CSS changed, bump the matching `?v=` cache-bust query on every HTML page that loads those files (especially `editor.html` / `builder.html`). Studio scripts are served with long immutable cache headers, so a stale `?v=` keeps the old bundle live in browsers.
+3. Before commit/deploy, run `node worker/scripts/sync-last-commit.js` so `assets/last-commit.json` matches HEAD.
+4. Smoke-check public or studio surfaces when UI changed.
+5. Commit source, brain log, rendered release notes, and last-commit together from `D:\MasterVault\Moonrise`. Never commit `accesstokens.env`, `.env`, or secrets. Prefer `D:\MasterVault\Moonrise`. If git reports dubious ownership, pass `-c safe.directory=D:/MasterVault/Moonrise` on the command. Do not change git config.
+6. Commit message format: `{title}` only (example: `Private product license, docs search, and honest security.`). Do not put the version in the commit subject — version appears on the GitHub Release (`Moonrise v{version}` / tag `v{version}`). No `Ship` prefix. Title comes from the new `log.json` entry; keep the body concise and why-focused. Follow git safety rules.
+7. Push when the user asked to push, update, or deploy. Remote is `moonrise` → `https://github.com/trymoonrise/moonrise.git` (create / fix if missing). Use `GITHUB_TOKEN` / `GH_TOKEN` from `accesstokens.env` when `gh` is not signed in; never print the token.
+8. After every successful **push** to GitHub, publish the matching GitHub Release so notes appear under the repo **Releases** tab: run `npm run notes` then `npm run release:github`. Set `GITHUB_RELEASE_TARGET` to the pushed commit SHA when useful. Do not skip this when a token is available.
+9. On **update**, **push**, or **deploy**, fully redeploy every Moonrise production service from that same commit:
+   - **Vercel production** (site + `/api` worker): from `D:\MasterVault\Moonrise`, run `npx vercel --prod --yes` with `VERCEL_TOKEN` from `accesstokens.env` (never print it). Confirm `https://trymoonrise.com` and `/assets/last-commit.json` serve this commit. Confirm `/api/health` is healthy.
+   - **Render leadfinder-search** (Business Finder cloud search): trigger a clear/cache deploy of service `srv-dbk4q17f3r2c738mnd8g` with `RENDER_API_KEY` (POST `https://api.render.com/v1/services/srv-dbk4q17f3r2c738mnd8g/deploys` with `{"clearCache":"clear"}`). Wait until the deploy is live, then confirm `https://leadfinder-search.onrender.com/health`. Keep `leadfinder/` at the repo root (Dockerfile.search) — do not leave it only under `extra/`.
+   - **GitHub Release** (required): step 8.
+   - Do not redeploy unrelated Render apps (for example other products on the same Render account).
+10. Report the version, commit summary, GitHub Release URL, Vercel production URL (`https://trymoonrise.com`), and leadfinder health.
 
-If the user only asked to commit, do steps 1–4. If they also asked to update, push, or deploy, do the push, the GitHub Release, and the Vercel production deploy. If they only asked to update the brain log, do not bump or commit.
+If the user only asked to commit, do steps 1–6. If they also asked to update, push, or deploy, do the push, the GitHub Release, and the full production redeploy in step 9. If they only asked to update the brain log, do not bump or commit.
 
 Do not mention other MasterVault product names in Moonrise UI, filenames shown to users, or release notes.
