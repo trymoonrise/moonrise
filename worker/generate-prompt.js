@@ -1200,7 +1200,7 @@ function ensureDiscoveryOptimizationHtml(html, ctx = {}) {
   if (!/<html[\s>]/i.test(out)) return out;
   if (!discoveryEnabledFromCtx(ctx)) {
     out = out.replace(
-      /<!--\s*moonrise-discoverability\s*-->[\s\S]*?<!--\s*\/moonrise-discoverability\s*-->/gi,
+      /<!--\s*(?:site|moonrise)-discoverability\s*-->[\s\S]*?<!--\s*\/(?:site|moonrise)-discoverability\s*-->/gi,
       ""
     );
     out = out.replace(

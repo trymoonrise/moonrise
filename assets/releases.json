@@ -3,6 +3,35 @@
   "repo": "trymoonrise/moonrise",
   "updates": [
     {
+      "version": "3.3.5",
+      "date": "2026-12-01",
+      "title": "Preview menu works, delete cleans GitHub, business-only site files",
+      "tag": "v3.3.5",
+      "url": "https://github.com/trymoonrise/moonrise/releases/tag/v3.3.5",
+      "sections": [
+        {
+          "heading": "Studio",
+          "added": [
+            "Logo and domain action buttons are larger and easier to tap in the editor."
+          ],
+          "fixes": [
+            "Preview menu close, logo, and section links work in the sandboxed editor iframe instead of going dead or leaving the page.",
+            "Deleting a website also removes its private Moonrise GitHub archive repo.",
+            "Generate status words stay fully hidden so only the progress bar and percent show."
+          ]
+        },
+        {
+          "heading": "Worker",
+          "fixes": [
+            "Brochure sites use in-page hash links and keep the open menu clickable above the sticky hero.",
+            "Visit Contact rows fill real phone and email or drop empty tel and mailto leftovers.",
+            "Project delete takes the site offline, deletes matching site-* archive repos, then drops the project row.",
+            "Generated site files, archive README, robots, and meta copy name only the business — not Moonrise or demo shop leftovers."
+          ]
+        }
+      ]
+    },
+    {
       "version": "3.3.4",
       "date": "2026-12-01",
       "title": "Business Finder map pans cleanly after a scan",

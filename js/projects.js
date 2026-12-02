@@ -404,21 +404,29 @@
     try {
       const user = await window.StudioAuth.getUser();
       if (!user) throw new Error("Sign in required");
-      if (project && isLiveProject(project) && window.StudioProjects?.unpublishProject) {
-        await window.StudioProjects.unpublishProject(project.id);
-      }
-      const client = window.SiteSupabase.getClient();
-      const { data, error: dbError } = await window.StudioAuth.withTimeout(
-        client.from("projects").delete().eq("id", deleteProjectId).eq("user_id", user.id).select("id"),
-        6000,
-        "Delete project"
-      );
-      if (dbError) throw dbError;
-      if (!data?.length) {
-        if (project && !canDeleteProject(project)) {
-          throw new Error("This website was paid for - it can't be deleted.");
+      if (typeof window.StudioProjects?.deleteProject === "function") {
+        await window.StudioAuth.withTimeout(
+          window.StudioProjects.deleteProject(deleteProjectId),
+          20000,
+          "Delete project"
+        );
+      } else {
+        if (project && isLiveProject(project) && window.StudioProjects?.unpublishProject) {
+          await window.StudioProjects.unpublishProject(project.id);
         }
-        throw new Error("Could not delete project. Refresh and try again.");
+        const client = window.SiteSupabase.getClient();
+        const { data, error: dbError } = await window.StudioAuth.withTimeout(
+          client.from("projects").delete().eq("id", deleteProjectId).eq("user_id", user.id).select("id"),
+          6000,
+          "Delete project"
+        );
+        if (dbError) throw dbError;
+        if (!data?.length) {
+          if (project && !canDeleteProject(project)) {
+            throw new Error("This website was paid for - it can't be deleted.");
+          }
+          throw new Error("Could not delete project. Refresh and try again.");
+        }
       }
       window.StudioProjects?.releaseClaimedLead?.(project);
       allProjects = allProjects.filter((p) => p.id !== deleteProjectId);

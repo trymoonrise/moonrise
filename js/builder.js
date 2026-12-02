@@ -451,14 +451,14 @@
   }
 
   function renderAgentActivity(data) {
-    // Minimal loading mark: keep a short status line, skip the terminal/diff UI.
+    // Minimal loading mark: bar + % only (status words stay screen-reader only).
     const files = Array.isArray(data?.files) ? data.files : [];
     const file = latestAgentFile(files);
     const prompt = agentPromptText(data, file);
     const thoughtEl = document.getElementById("preview-agent-thought");
-    const copy = document.getElementById("preview-loading-copy");
     if (thoughtEl) thoughtEl.textContent = prompt;
-    if (copy && genProgressActive) copy.textContent = prompt;
+    const loading = document.getElementById("preview-loading");
+    if (loading && prompt) loading.setAttribute("aria-label", prompt);
     const mapped = progressPctForLabel(prompt);
     if (mapped != null && genProgressActive && mapped > genProgressPct) {
       renderGenerateProgress(mapped, prompt);
@@ -499,11 +499,14 @@
     const fill = document.getElementById("preview-progress-fill");
     const pctEl = document.getElementById("preview-progress-pct");
     const bar = document.getElementById("preview-progress");
-    const copy = document.getElementById("preview-loading-copy");
+    const thoughtEl = document.getElementById("preview-agent-thought");
+    const loading = document.getElementById("preview-loading");
     if (fill) fill.style.width = clamped + "%";
     if (pctEl) pctEl.textContent = clamped + "%";
     if (bar) bar.setAttribute("aria-valuenow", String(clamped));
-    if (label && copy) copy.textContent = label;
+    // Keep status for assistive tech only — never paint the words under the bar.
+    if (label && thoughtEl) thoughtEl.textContent = label;
+    if (label && loading) loading.setAttribute("aria-label", label);
   }
 
   function startGenerateProgress(label) {
@@ -2860,7 +2863,6 @@
   function syncEmptyState() {
     const empty = document.getElementById("preview-empty");
     const loading = document.getElementById("preview-loading");
-    const loadingCopy = document.getElementById("preview-loading-copy");
     const genError = document.getElementById("preview-gen-error");
     const frame = document.getElementById("preview-frame");
     const hasHtml = !!(state.html && state.html.trim());
@@ -2879,16 +2881,14 @@
         loading.setAttribute("hidden", "");
       }
     }
-    if (loadingCopy && showLoading) {
-      if (genProgressActive) {
-        /* label owned by renderGenerateProgress */
-      } else if (projectLoading) {
-        loadingCopy.textContent = "Loading project...";
-        const fill = document.getElementById("preview-progress-fill");
-        const pctEl = document.getElementById("preview-progress-pct");
-        if (fill) fill.style.width = "35%";
-        if (pctEl) pctEl.textContent = "";
-      }
+    if (showLoading && projectLoading && !genProgressActive) {
+      const fill = document.getElementById("preview-progress-fill");
+      const pctEl = document.getElementById("preview-progress-pct");
+      const thoughtEl = document.getElementById("preview-agent-thought");
+      if (fill) fill.style.width = "35%";
+      if (pctEl) pctEl.textContent = "";
+      if (thoughtEl) thoughtEl.textContent = "Loading project";
+      if (loading) loading.setAttribute("aria-label", "Loading project");
     }
     if (empty) empty.hidden = showLoading || showGenError || hasHtml || showCode;
     // Never use display:none on the preview iframe - Safari/Firefox can drop
@@ -3657,12 +3657,25 @@
     editState.previewAssetUrls = [];
   }
 
+  function projectBusinessContext() {
+    let ctx = state.project?.business_context;
+    if (typeof ctx === "string") {
+      try {
+        ctx = JSON.parse(ctx);
+      } catch (_) {
+        ctx = null;
+      }
+    }
+    return ctx && typeof ctx === "object" ? ctx : {};
+  }
+
   function isTemplateFillProject() {
-    const ctx =
-      state.project?.business_context && typeof state.project.business_context === "object"
-        ? state.project.business_context
-        : {};
-    return ctx.generationMode === "template-fill" && ctx.siteFiles && typeof ctx.siteFiles === "object";
+    const ctx = projectBusinessContext();
+    const files = ctx.siteFiles;
+    if (!files || typeof files !== "object") return false;
+    if (ctx.generationMode === "template-fill") return true;
+    // Older rows may lack generationMode but still ship brochure css/* + js/*.
+    return Object.keys(files).some((k) => /\.css$/i.test(String(k || "")));
   }
 
   function siteFileText(entry) {
@@ -3741,20 +3754,145 @@
   }
 
   /**
+   * Build a data: module URL with relative imports rewritten to nested data: URLs.
+   * Avoids import maps, which are unreliable in opaque srcdoc sandboxes.
+   */
+  function buildPreviewModuleDataUrl(path, textFiles, cache, stack) {
+    const key = String(path || "").replace(/^\.\//, "").replace(/^\//, "");
+    if (cache[key]) return cache[key];
+    if (!textFiles[key]) return "";
+    if (stack.has(key)) {
+      // Cycle: return the eventual URL once filled (same string identity).
+      if (!cache[key]) {
+        cache[key] =
+          "data:text/javascript;charset=utf-8," +
+          encodeURIComponent(`/* cycle ${key} */`);
+      }
+      return cache[key];
+    }
+    stack.add(key);
+    let body = String(textFiles[key] || "").replace(
+      /(from\s+|import\s*\(\s*|export\s+[^'";]*?\s+from\s+|import\s+)(["'])(\.[^"']+)\2/g,
+      (full, lead, quote, rel) => {
+        const resolved = resolveSiteRelativePath(key, rel);
+        if (!textFiles[resolved]) return full;
+        const nested = buildPreviewModuleDataUrl(resolved, textFiles, cache, stack);
+        if (!nested) return full;
+        return `${lead}${quote}${nested}${quote}`;
+      }
+    );
+    const url = "data:text/javascript;charset=utf-8," + encodeURIComponent(body);
+    cache[key] = url;
+    stack.delete(key);
+    return url;
+  }
+
+  /** Keep hash / home links inside the srcdoc preview (./#x and ./ leave the iframe). */
+  function normalizePreviewInPageLinks(html) {
+    let out = String(html || "");
+    out = out.replace(/\bhref=(["'])\.\/#([^"']*)\1/gi, "href=$1#$2$1");
+    out = out.replace(/\bhref=(["'])\/#([^"']*)\1/gi, "href=$1#$2$1");
+    out = out.replace(
+      /(<a\b[^>]*\bclass=["'][^"']*\blogo\b[^"']*["'][^>]*\bhref=["'])(?:\.\/|\/|index\.html|\.\/index\.html)(["'])/gi,
+      "$1#$2"
+    );
+    out = out.replace(
+      /(<a\b[^>]*\bhref=["'])(?:\.\/|\/|index\.html|\.\/index\.html)(["'][^>]*\bclass=["'][^"']*\blogo\b)/gi,
+      "$1#$2"
+    );
+    out = out.replace(
+      /(<a\b[^>]*data-ms-field=["']brand\.logoText["'][^>]*\bhref=["'])(?:\.\/|\/|index\.html|\.\/index\.html)(["'])/gi,
+      "$1#$2"
+    );
+    return out;
+  }
+
+  /** Classic-script fallback: menu + in-page nav when module scripts fail to boot. */
+  function injectPreviewNavShim(html) {
+    let out = String(html || "");
+    if (/data-ms-preview-nav-shim=/i.test(out)) return out;
+    const shimBody = [
+      "(function(){",
+      "if (window.__msPreviewNavShim) return;",
+      "window.__msPreviewNavShim = 1;",
+      "function setMenuOpen(open){",
+      "var toggle = document.querySelector('.nav-toggle');",
+      "var nav = document.getElementById('mobile-nav');",
+      "if (!toggle || !nav) return;",
+      "var on = !!open;",
+      "document.documentElement.classList.toggle('menu-open', on);",
+      "toggle.setAttribute('aria-expanded', on ? 'true' : 'false');",
+      "toggle.setAttribute('aria-label', on ? 'Close menu' : 'Open menu');",
+      "document.body.classList.toggle('scroll-locked', on);",
+      "if (!on) document.body.style.paddingRight = '';",
+      "}",
+      "function goHash(id){",
+      "if (!id) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }",
+      "var el = document.getElementById(id) || document.querySelector('[name=\"' + id + '\"]');",
+      "if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });",
+      "else window.scrollTo({ top: 0, behavior: 'smooth' });",
+      "}",
+      "document.addEventListener('click', function(e){",
+      "var t = e.target && e.target.closest && e.target.closest('.nav-toggle');",
+      "if (t) {",
+      "e.preventDefault();",
+      "e.stopImmediatePropagation();",
+      "setMenuOpen(!document.documentElement.classList.contains('menu-open'));",
+      "return;",
+      "}",
+      "var a = e.target && e.target.closest && e.target.closest('a[href]');",
+      "if (!a) return;",
+      "var href = a.getAttribute('href') || '';",
+      "var inMenu = !!a.closest('#mobile-nav');",
+      "var isLogo = a.classList.contains('logo') || a.getAttribute('data-ms-field') === 'brand.logoText';",
+      "if (inMenu || isLogo) setMenuOpen(false);",
+      "if (href === '#' || href === '#top' || href === './' || href === '/' || href === './index.html' || href === 'index.html') {",
+      "e.preventDefault(); goHash(''); return;",
+      "}",
+      "var hashIdx = href.indexOf('#');",
+      "if (hashIdx >= 0 && !/^(https?:|mailto:|tel:)/i.test(href)) {",
+      "e.preventDefault();",
+      "goHash(href.slice(hashIdx + 1));",
+      "}",
+      "}, true);",
+      "document.addEventListener('keydown', function(e){",
+      "if (e.key === 'Escape') setMenuOpen(false);",
+      "});",
+      "})();",
+    ].join("");
+    const shim = `<script data-ms-preview-nav-shim="1">${shimBody}</script>`;
+    if (/<\/body>/i.test(out)) out = out.replace(/<\/body>/i, shim + "\n</body>");
+    else out += shim;
+    return out;
+  }
+
+  function injectPreviewMenuCssFix(html) {
+    let out = String(html || "");
+    if (/data-ms-preview-menu-fix=/i.test(out)) return out;
+    const css =
+      `<style data-ms-preview-menu-fix="1">` +
+      `html.menu-open .hero{pointer-events:none!important}` +
+      `html.menu-open .site-header,html.menu-open .menu-screen,html.menu-open .header-inner,html.menu-open .header-inner *{pointer-events:auto!important}` +
+      `html.menu-open .menu-screen{z-index:5}` +
+      `html.menu-open .header-inner{z-index:6}` +
+      `</style>`;
+    if (/<\/head>/i.test(out)) out = out.replace(/<\/head>/i, css + "\n</head>");
+    else out = css + out;
+    return out;
+  }
+
+  /**
    * Preview iframe is sandboxed WITHOUT allow-same-origin, so parent blob: URLs cannot load.
-   * Inline CSS (with data: fonts/images) and map JS modules to data: URLs instead.
+   * Inline CSS (with data: fonts/images) and point module scripts at nested data: URLs.
    */
   function rewriteTemplateFillPreviewAssets(html) {
-    const ctx =
-      state.project?.business_context && typeof state.project.business_context === "object"
-        ? state.project.business_context
-        : {};
+    const ctx = projectBusinessContext();
     const files = ctx.siteFiles;
     if (!files || typeof files !== "object") return html;
 
     const textFiles = {};
     for (const [path, entry] of Object.entries(files)) {
-      const key = String(path || "").replace(/^\.\//, "");
+      const key = String(path || "").replace(/^\.\//, "").replace(/^\//, "");
       if (!/\.(css|js|mjs)$/i.test(key)) continue;
       const text = siteFileText(entry);
       if (text) textFiles[key] = text;
@@ -3762,56 +3900,88 @@
     if (!Object.keys(textFiles).length) return html;
 
     const cssByPath = {};
-    const importMap = {};
+    const moduleUrlCache = {};
+    const escapeStyleText = (css) => String(css || "").replace(/<\/style/gi, "<\\/style");
 
     for (const [path, text] of Object.entries(textFiles)) {
       if (/\.css$/i.test(path)) {
-        cssByPath[path] = rewriteCssUrlsForPreview(text, path, files);
-        continue;
+        cssByPath[path] = escapeStyleText(rewriteCssUrlsForPreview(text, path, files));
       }
-      let body = text.replace(
-        /(from\s+|import\s*\(\s*|export\s+[^'";]*?\s+from\s+|import\s+)(["'])(\.[^"']+)\2/g,
-        (full, lead, quote, rel) => {
-          const resolved = resolveSiteRelativePath(path, rel);
-          if (!textFiles[resolved]) return full;
-          return `${lead}${quote}/@ms/${resolved}${quote}`;
-        }
-      );
-      // data: URLs work in opaque sandboxed iframes; parent blob: URLs do not.
-      importMap[`/@ms/${path}`] =
-        "data:text/javascript;charset=utf-8," + encodeURIComponent(body);
     }
 
     let out = String(html || "");
-    if (Object.keys(importMap).length) {
-      const mapJson = JSON.stringify({ imports: importMap });
-      const mapTag = `<script type="importmap">${mapJson}</script>`;
-      if (/<\/head>/i.test(out)) out = out.replace(/<\/head>/i, mapTag + "\n</head>");
-      else out = mapTag + out;
-    }
+    // Skip re-inlining when the saved HTML already carries preview/server styles.
+    const alreadyInlined =
+      /data-ms-preview-css=|data-ms-inline=|data-ms-inline-bundle=/i.test(out) &&
+      !/<link\b[^>]*rel=["']stylesheet["'][^>]*href=["'](?!https?:|data:|blob:)[^"']+["']/i.test(
+        out
+      );
 
-    out = out.replace(
-      /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["']([^"']+)["'][^>]*>/gi,
-      (full, href) => {
-        const path = String(href || "").replace(/^\.\//, "").split("?")[0];
-        if (!path || /^https?:|^data:|^blob:/i.test(path)) return full;
+    if (!alreadyInlined) {
+      const replaceStylesheetLink = (full, href) => {
+        const path = String(href || "")
+          .replace(/^\.\//, "")
+          .replace(/^\//, "")
+          .split("?")[0];
+        if (!path || /^(https?:|data:|blob:)/i.test(path)) return full;
         const css = cssByPath[path];
         if (!css) return full;
         const safePath = path.replace(/"/g, "");
         return `<style data-ms-preview-css="${safePath}">\n${css}\n</style>`;
+      };
+      out = out.replace(
+        /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["']([^"']+)["'][^>]*>/gi,
+        replaceStylesheetLink
+      );
+      out = out.replace(
+        /<link\b[^>]*href=["']([^"']+)["'][^>]*rel=["']stylesheet["'][^>]*>/gi,
+        replaceStylesheetLink
+      );
+
+      // Nuclear fallback when links remain or nothing was inlined.
+      const stillLinked =
+        /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["'](?!https?:|data:|blob:)[^"']+["']/i.test(
+          out
+        );
+      const hasPreviewCss = /data-ms-preview-css=|data-ms-inline=/i.test(out);
+      if (stillLinked || !hasPreviewCss) {
+        const chunks = Object.keys(cssByPath)
+          .sort()
+          .map((path) => `/* ${path} */\n${cssByPath[path]}`);
+        if (chunks.length) {
+          const bundle =
+            `<style data-ms-preview-css-bundle="1">\n${chunks.join("\n\n")}\n</style>`;
+          if (/<\/head>/i.test(out)) out = out.replace(/<\/head>/i, bundle + "\n</head>");
+          else out = bundle + out;
+          out = out.replace(
+            /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["'](?!https?:|data:|blob:)[^"']+["'][^>]*>/gi,
+            ""
+          );
+        }
       }
-    );
+    }
+
+    // Drop any prior importmap — nested data: module URLs do not need one, and stale maps break boots.
+    out = out.replace(/<script\b[^>]*type=["']importmap["'][^>]*>[\s\S]*?<\/script>/gi, "");
+
     out = out.replace(
       /(<script\b[^>]*\bsrc=["'])([^"']+)(["'][^>]*>\s*<\/script>)/gi,
       (full, pre, src, post) => {
-        const path = String(src || "").replace(/^\.\//, "").split("?")[0];
-        if (!path || /^https?:|^data:|^blob:/i.test(path)) return full;
-        if (importMap[`/@ms/${path}`]) {
-          return `${pre}/@ms/${path}${post}`;
-        }
-        return full;
+        const path = String(src || "")
+          .replace(/^\.\//, "")
+          .replace(/^\//, "")
+          .split("?")[0];
+        if (!path || /^(https?:|data:|blob:)/i.test(path)) return full;
+        if (!textFiles[path]) return full;
+        const dataUrl = buildPreviewModuleDataUrl(path, textFiles, moduleUrlCache, new Set());
+        if (!dataUrl) return full;
+        return `${pre}${dataUrl}${post}`;
       }
     );
+
+    out = normalizePreviewInPageLinks(out);
+    out = injectPreviewMenuCssFix(out);
+    out = injectPreviewNavShim(out);
     return out;
   }
 
@@ -3847,7 +4017,7 @@
       if (/faq/i.test(before)) return full;
       if (!/overflow\s*:\s*hidden/i.test(body)) return full;
       if (/^\s*overflow\s*:\s*hidden\s*;?\s*$/i.test(body)) {
-        return "/* moonrise: stripped-universal-div-overflow */";
+        return "/* site: stripped-universal-div-overflow */";
       }
       const next = body
         .replace(/overflow\s*:\s*hidden\s*!important\s*;?/gi, "")
@@ -3862,7 +4032,7 @@
     );
 
     const css = [
-      "/* Moonrise mobile-fit - one scroll root (html), body must not trap scroll */",
+      "/* Mobile-fit - one scroll root (html), body must not trap scroll */",
       "html{max-width:100%!important;overflow-x:hidden!important;overflow-y:scroll!important;height:auto!important;max-height:none!important;-webkit-overflow-scrolling:touch}",
       "body{max-width:100%!important;overflow-x:hidden!important;overflow-y:visible!important;height:auto!important;max-height:none!important;min-height:100%;position:relative!important}",
       "img,video,canvas,svg{max-width:100%}",
@@ -4119,7 +4289,13 @@
     applyPreviewViewportSize();
     revokePreviewObjectUrl();
     let preparedHtml = html;
-    if (isTemplateFillProject()) {
+    // Brochure / template-fill sites need CSS inlined for the opaque preview sandbox.
+    if (
+      isTemplateFillProject() ||
+      /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["'](?!https?:|data:|blob:)[^"']+["']/i.test(
+        String(preparedHtml || "")
+      )
+    ) {
       preparedHtml = rewriteTemplateFillPreviewAssets(preparedHtml);
     }
     const safeHtmlRaw = closeIncompleteHtml(
@@ -5645,8 +5821,11 @@
     return String(html || "")
       .replace(/<script\b[^>]*src=["'][^"']*\/embed\.js[^"']*["'][^>]*>\s*<\/script>/gi, "")
       .replace(/<script\b[^>]*src=["'][^"']*\/contact-form\.js[^"']*["'][^>]*>\s*<\/script>/gi, "")
-      .replace(/<!--\s*moonrise:watermark\s*-->/gi, "")
-      .replace(/<!--\s*moonrise:site-features\s*-->[\s\S]*?<!--\s*\/moonrise:site-features\s*-->/gi, "");
+      .replace(/<!--\s*(?:moonrise|site):watermark\s*-->/gi, "")
+      .replace(
+        /<!--\s*(?:moonrise|site):site-features\s*-->[\s\S]*?<!--\s*\/(?:moonrise|site):site-features\s*-->/gi,
+        ""
+      );
   }
 
   function escapePreviewAttr(value) {
@@ -7364,26 +7543,11 @@
     setError("");
     setStatus("Deleting project...");
     try {
-      if (liveSiteUrl()) {
-        try {
-          await workerPost("/publish", {
-            projectId: state.projectId,
-            action: "unpublish",
-          });
-        } catch (_) {
-          /* Still delete the project row if Vercel cleanup fails. */
-        }
-      }
-      const user = await window.StudioAuth.getUser();
-      const { data, error } = await sb()
-        .from("projects")
-        .delete()
-        .eq("id", state.projectId)
-        .eq("user_id", user.id)
-        .select("id");
-      if (error) throw error;
-      if (!data?.length) {
-        throw new Error("Could not delete project. Refresh and try again.");
+      // Worker path: unpublish + delete Moonrise GitHub archive repo(s) + drop the row.
+      if (typeof window.StudioProjects?.deleteProject === "function") {
+        await window.StudioProjects.deleteProject(state.projectId);
+      } else {
+        await workerPost("/projects/delete", { projectId: state.projectId });
       }
       window.StudioProjects?.releaseClaimedLead?.({
         lead_id: state.leadId || state.project?.lead_id || null,
@@ -10867,7 +11031,7 @@
   function serializeSiteDataModuleClient(siteData) {
     const json = JSON.stringify(siteData, null, 2);
     return (
-      "/**\n * Filled by Moonrise Studio for this business.\n */\nexport const siteData = " +
+      "/**\n * Business site data for this website.\n */\nexport const siteData = " +
       json +
       ";\n\nexport const services = Object.fromEntries(\n  (siteData.services || []).map((item) => [\n    item.id,\n    {\n      title: item.title,\n      eyebrow: item.eyebrow || \"\",\n      image: item.image || \"\",\n      copy: item.copy || \"\",\n      points: Array.isArray(item.points) ? item.points : [],\n    },\n  ])\n);\n\nexport default siteData;\n"
     );

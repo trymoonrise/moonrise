@@ -6,6 +6,7 @@
  * - POST /resolve-maps  Google Maps URL -> business details
  * - POST /publish    Vercel deployment
  * - POST /unpublish  Take site offline on Vercel
+ * - POST /projects/delete  Unpublish + delete GitHub archive repo(s) + drop project
  */
 const path = require("path");
 const fs = require("fs");
@@ -224,6 +225,7 @@ const {
   fillTemplateFiles,
   siteFilesForStorage,
   scrubBrokenRelativeHeroSrcset,
+  inlineLocalCssOnly,
 } = require("./template-fill");
 const { enrichBusinessFacts } = require("./site-enrich");
 
@@ -2831,8 +2833,8 @@ function cleanGeneratedCss(css) {
   // A previous pass replaced `.faq-panel > div { overflow:hidden }` with a
   // comment and left the selector hanging, which tears the rest of the sheet.
   out = out.replace(
-    /[^{}]*\/\*\s*moonrise:\s*stripped-universal-div-overflow\s*\*\//gi,
-    "/* moonrise: stripped-universal-div-overflow */"
+    /[^{}]*\/\*\s*(?:moonrise|site):\s*stripped-universal-div-overflow\s*\*\//gi,
+    "/* site: stripped-universal-div-overflow */"
   );
   // Only a bare `div { overflow:hidden }` traps the page. Keep `.faq-panel > div`.
   out = out.replace(/(^|[{};])(\s*)div\s*\{([^{}]*)\}/gi, (full, lead, space, body, offset, source) => {
@@ -2840,7 +2842,7 @@ function cleanGeneratedCss(css) {
     if (/faq/i.test(before)) return full;
     if (!/overflow\s*:\s*hidden/i.test(body)) return full;
     if (/^\s*overflow\s*:\s*hidden\s*;?\s*$/i.test(body)) {
-      return lead + "/* moonrise: stripped-universal-div-overflow */";
+      return lead + "/* site: stripped-universal-div-overflow */";
     }
     const next = body
       .replace(/overflow\s*:\s*hidden\s*!important\s*;?/gi, "")
@@ -2879,7 +2881,7 @@ function ensureMobileFriendlyHtml(html) {
   );
 
   const css = `
-/* Moonrise mobile-fit - one scroll root (html), body must not trap scroll */
+/* Mobile-fit - one scroll root (html), body must not trap scroll */
 html{max-width:100%!important;overflow-x:hidden!important;overflow-y:scroll!important;height:auto!important;max-height:none!important;-webkit-overflow-scrolling:touch}
 body{max-width:100%!important;overflow-x:hidden!important;overflow-y:visible!important;height:auto!important;max-height:none!important;min-height:100%;position:relative!important}
 img,video,canvas,svg{max-width:100%}
@@ -4006,6 +4008,8 @@ async function generateWithOpenRouter(rawCtx, presetPack, plan, activity) {
         "Return precise JSON only. Do not invent reviews, awards, or missing contact facts.",
         "For this brochure template, headline must be one short sentence (about 12–18 words) that says what the business is and who it helps.",
         "Do not return a 2–3 word hook. Keep it under two lines. Prefer lede as a matching one-sentence business pitch.",
+        "Never put a phone number, 'Call …', or 'get directions' in headline or lede — those belong in contactLead only.",
+        "Headline and lede describe the business; primaryCta can be Call now / Contact us.",
       ].join("\n"),
       user: buildCopyUserPrompt(ctx, shellPlan),
       temperature: 0.55,
@@ -4034,11 +4038,14 @@ async function generateWithOpenRouter(rawCtx, presetPack, plan, activity) {
 
   const siteFiles = siteFilesForStorage(filled.files);
   siteFiles["index.html"] = indexHtml;
+  // Editor preview is sandboxed without allow-same-origin — relative CSS cannot load.
+  // Persist an inlined-CSS document on projects.html so Preview is styled immediately.
+  const previewHtml = inlineLocalCssOnly(indexHtml, filled.files);
 
-  if (activity) await activity.savePage(indexHtml, "Saving the page");
+  if (activity) await activity.savePage(previewHtml, "Saving the page");
 
   return {
-    html: indexHtml,
+    html: previewHtml,
     siteFiles,
     siteData: filled.siteData,
     templateMeta: templatePack.meta || githubSiteTemplate.getTemplateSourceMeta(),
@@ -6448,8 +6455,11 @@ function stripRuntimeEmbedsFromStoredHtml(html) {
   return String(html || "")
     .replace(/<script\b[^>]*src=["'][^"']*\/embed\.js[^"']*["'][^>]*>\s*<\/script>/gi, "")
     .replace(/<script\b[^>]*src=["'][^"']*\/contact-form\.js[^"']*["'][^>]*>\s*<\/script>/gi, "")
-    .replace(/<!--\s*moonrise:watermark\s*-->/gi, "")
-    .replace(/<!--\s*moonrise:site-features\s*-->[\s\S]*?<!--\s*\/moonrise:site-features\s*-->/gi, "");
+    .replace(/<!--\s*(?:moonrise|site):watermark\s*-->/gi, "")
+    .replace(
+      /<!--\s*(?:moonrise|site):site-features\s*-->[\s\S]*?<!--\s*\/(?:moonrise|site):site-features\s*-->/gi,
+      ""
+    );
 }
 
 /** Allow the worker embed + Stripe checkout from generated CSP meta tags. */
@@ -6527,7 +6537,7 @@ function injectWatermarkEmbed(html, project) {
   const hqAttr = ` data-hq-contact="${escapeHtmlAttr(encodeContactPayload(hqContactSnapshot()))}"`;
   // Synchronous load (no defer/async) so embed.js can read data-* via currentScript.
   const tag =
-    `\n<!-- moonrise:watermark -->\n` +
+    `\n<!-- site:watermark -->\n` +
     `<script src="${workerAttr}/embed.js" ` +
     `data-project-id="${projectId}" ` +
     `data-worker="${workerAttr}"${urgencyAttr}${creatorAttr}${hqAttr}></script>\n`;
@@ -7801,6 +7811,75 @@ async function handleUnpublishProject(req, res) {
   res.json(result);
 }
 
+/**
+ * Delete a website project: take it offline, remove its Moonrise GitHub archive
+ * repo(s), then delete the projects row. Paid (watermark off) sites stay locked.
+ */
+async function handleDeleteProject(req, res) {
+  const projectId = String(req.body?.projectId || req.body?.project_id || "").trim();
+  if (!projectId) return res.status(400).json({ error: "projectId required" });
+
+  const supabase = db();
+  const { data: project, error } = await supabase
+    .from("projects")
+    .select("*")
+    .eq("id", projectId)
+    .eq("user_id", req.user.id)
+    .maybeSingle();
+  if (error) throw error;
+  if (!project) return res.status(404).json({ error: "Project not found" });
+
+  // Match Studio: client-paid go-live (watermark off) cannot be deleted.
+  if (project.watermark_enabled === false) {
+    return res.status(403).json({ error: "This website was paid for - it can't be deleted." });
+  }
+
+  const hasUrl = !!String(project.vercel_url || "").trim();
+  const isPublished = String(project.status || "").toLowerCase() === "published";
+  let unpublished = false;
+  if (hasUrl || isPublished) {
+    try {
+      if (hasUrl) {
+        await unpublishProjectFromVercel(supabase, project);
+      } else {
+        await supabase
+          .from("projects")
+          .update({
+            status: "draft",
+            vercel_url: null,
+            vercel_deployment_id: null,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", project.id);
+      }
+      unpublished = true;
+    } catch (e) {
+      console.warn("Delete project: Vercel cleanup failed:", project.id, e?.message || e);
+    }
+  }
+
+  const github = await githubSiteArchive.deleteArchiveReposForProjectSafe(project);
+
+  const { data: deletedRows, error: deleteError } = await supabase
+    .from("projects")
+    .delete()
+    .eq("id", project.id)
+    .eq("user_id", req.user.id)
+    .select("id");
+  if (deleteError) throw deleteError;
+  if (!deletedRows?.length) {
+    return res.status(404).json({ error: "Could not delete project. Refresh and try again." });
+  }
+
+  res.json({
+    ok: true,
+    projectId: project.id,
+    unpublished,
+    githubReposDeleted: github?.deleted || [],
+    githubError: github?.error || null,
+  });
+}
+
 async function fetchPublicText(url, { maxBytes = 400000 } = {}) {
   let parsed;
   try {
@@ -8094,6 +8173,15 @@ app.post("/unpublish", requireUser, publishLimiter, async (req, res) => {
   } catch (e) {
     console.error(e);
     respondApiError(res, e, "Unpublish failed");
+  }
+});
+
+app.post("/projects/delete", requireUser, publishLimiter, async (req, res) => {
+  try {
+    await handleDeleteProject(req, res);
+  } catch (e) {
+    console.error(e);
+    respondApiError(res, e, "Delete failed");
   }
 });
 

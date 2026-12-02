@@ -50,6 +50,25 @@
   }
 
   /**
+   * Server-side delete: unpublish, remove Moonrise GitHub archive repo(s), drop the row.
+   */
+  async function deleteProject(projectId) {
+    const id = String(projectId || "").trim();
+    if (!id) throw new Error("projectId required");
+    const base = workerUrl();
+    if (!base) throw new Error("Worker URL is not configured.");
+    const headers = await authHeaders();
+    const res = await fetch(base + "/projects/delete", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ projectId: id }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Could not delete project");
+    return data;
+  }
+
+  /**
    * After a website is deleted, the business must show as a fresh lead again
    * if it is scanned or built. Clears local claim state for the lead.
    */
@@ -104,6 +123,7 @@
     isLiveProject,
     canDeleteProject,
     unpublishProject,
+    deleteProject,
     releaseClaimedLead,
   };
 })(window);

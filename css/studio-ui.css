@@ -194,24 +194,39 @@ html:not([data-ms-mode="dark"]) .ms-dash-tool {
   border-radius: var(--ms-radius-pill, 999px) !important;
 }
 
-/* Editor widget action rows: compact, not global pill CTAs. */
+/* Editor widget action rows: roomy, square-soft — not global pill CTAs. */
 .ms-lb-domain-actions .ms-btn,
 .ms-lb-logo-actions .ms-btn,
 .ms-lb-domain-check {
   height: auto !important;
-  min-height: 0 !important;
-  padding: 0.26rem 0.55rem !important;
-  font-size: 0.7rem !important;
-  font-weight: 600 !important;
-  letter-spacing: 0 !important;
-  line-height: 1.15 !important;
-  border-radius: 7px !important;
+  min-height: 2.75rem !important;
+  padding: 0.7rem 1rem !important;
+  font-size: 0.9rem !important;
+  font-weight: 650 !important;
+  letter-spacing: -0.015em !important;
+  line-height: 1.2 !important;
+  border-radius: 12px !important;
+  box-shadow: none !important;
+  transform: none !important;
 }
 
 html:not([data-ms-mode="dark"]) .ms-lb-domain-actions .ms-btn-secondary,
 html:not([data-ms-mode="dark"]) .ms-lb-logo-actions .ms-btn-secondary {
-  border-width: 1px !important;
-  border-radius: 7px !important;
+  border-width: 1.5px !important;
+  border-radius: 12px !important;
+  background: #ffffff !important;
+}
+
+html:not([data-ms-mode="dark"]) .ms-lb-logo-actions .ms-lb-widget-save,
+html:not([data-ms-mode="dark"]) .ms-lb-domain-actions .ms-lb-widget-save {
+  border-radius: 12px !important;
+}
+
+.ms-lb-domain-actions .ms-btn:hover:not(:disabled),
+.ms-lb-logo-actions .ms-btn:hover:not(:disabled),
+.ms-lb-domain-check:hover:not(:disabled) {
+  transform: none !important;
+  filter: none !important;
 }
 
 html:not([data-ms-mode="dark"]) .ms-dash-tool svg,

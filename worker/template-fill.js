@@ -56,14 +56,27 @@ function isThinHeroHeadline(value) {
   return false;
 }
 
+/** Hero must describe the business — never a phone CTA or directions prompt. */
+function isContactCtaPitch(value) {
+  const text = cleanText(value, 200);
+  if (!text) return true;
+  if (/\bcall\b/i.test(text) && /(\+?\d[\d\s().-]{6,}\d|tel:)/i.test(text)) return true;
+  if (/^\s*call\b/i.test(text)) return true;
+  if (/\bget directions\b/i.test(text)) return true;
+  if (/\b(call now|book a call|reach us at|phone us)\b/i.test(text)) return true;
+  if (/\b\d{3}[).\s-]*\d{3}[.\s-]*\d{4}\b/.test(text)) return true;
+  return false;
+}
+
 function softenHeroPitch(text, ctx) {
   let out = cleanText(text, 140);
-  if (!out) return "";
+  if (!out || isContactCtaPitch(out)) return "";
   const name = cleanText(ctx?.businessName || ctx?.business_name, 80);
   if (name) {
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     out = out.replace(new RegExp(`^${escaped}\\s+(is|provides|offers)\\s+`, "i"), "");
-    out = out.replace(new RegExp(escaped, "ig"), "this home");
+    // Keep wording generic; "this home" was care-specific.
+    out = out.replace(new RegExp(escaped, "ig"), "this business");
   }
   const place = placeFromAddress(ctx?.address);
   if (place) {
@@ -72,35 +85,61 @@ function softenHeroPitch(text, ctx) {
   out = out.replace(/\s+/g, " ").replace(/^[^a-zA-Z0-9]+/, "").trim();
   if (out) out = out.charAt(0).toUpperCase() + out.slice(1);
   if (out && !/[.!?]$/.test(out)) out += ".";
-  return cleanText(out, 90);
+  if (isContactCtaPitch(out)) return "";
+  return cleanText(out, 110);
+}
+
+function synthesizeBrochureHeroPitch(ctx, description) {
+  const place = placeFromAddress(ctx?.address);
+  const category = cleanText(ctx?.category, 60);
+  const desc = softenHeroPitch(description, ctx);
+  if (desc && !isThinHeroHeadline(desc) && desc.length >= 48) return desc;
+
+  const genericCategory =
+    !category ||
+    /^(business|businesses|local business|uncategorized|other|services?)$/i.test(category);
+
+  if (!genericCategory && place) {
+    return cleanText(
+      `${category} in ${place}, focused on clear help and dependable local service.`,
+      110
+    );
+  }
+  if (!genericCategory) {
+    return cleanText(
+      `${category} for customers who want straightforward help from a local team.`,
+      110
+    );
+  }
+  if (place) {
+    return cleanText(
+      `A local business in ${place}, ready to help with practical day-to-day support.`,
+      110
+    );
+  }
+  return "A local business focused on clear communication and dependable help.";
 }
 
 /**
- * Brochure hero should read as business context in about two lines — not a 2–3 word hook.
+ * Brochure hero should read as what the business is about — not a call/directions CTA.
  */
 function buildBrochureHeroHeadline(copy, ctx, description) {
-  const category = cleanText(ctx?.category, 60) || "Local care";
-  const place = placeFromAddress(ctx?.address);
-  const synthesized = place
-    ? cleanText(`${category} in ${place} for families who need steady, local support.`, 90)
-    : cleanText(`${category} with clear support for the people who count on you.`, 90);
-
   const candidates = [
     softenHeroPitch(copy?.lede, ctx),
     softenHeroPitch(copy?.aboutBody, ctx),
     softenHeroPitch(description, ctx),
-    softenHeroPitch(copy?.contactLead, ctx),
     softenHeroPitch(copy?.headline, ctx),
   ].filter(Boolean);
 
   for (const candidate of candidates) {
+    if (isContactCtaPitch(candidate)) continue;
     // Prefer a full two-line pitch; skip short/generic leftovers like "A … provider in City."
-    if (isThinHeroHeadline(candidate) || candidate.length < 55 || /\bprovider\b/i.test(candidate)) {
+    if (isThinHeroHeadline(candidate) || candidate.length < 48 || /\bprovider\b/i.test(candidate)) {
       continue;
     }
     return candidate;
   }
-  return synthesized;
+  return synthesizeBrochureHeroPitch(ctx, description);
 }
 
 function mapsEmbedUrl(address, mapsUrl) {
@@ -370,10 +409,122 @@ function buildSiteData(ctx, copy, stockMedia, enrichment) {
   };
 }
 
+/**
+ * Rewrite template robots/llms/sitemap/manifest so demo shop copy never ships.
+ */
+function applyPersonalizedMetaFiles(files, siteData) {
+  if (!files || typeof files !== "object") return;
+  const name =
+    cleanText(siteData?.brand?.legalName || siteData?.brand?.name, 80) || "Business";
+  const short =
+    cleanText(siteData?.brand?.shortName || siteData?.brand?.logoText, 40) || shortBrand(name);
+  const phone = cleanText(siteData?.contact?.phone, 40);
+  const email = cleanText(siteData?.contact?.email, 120);
+  const address = cleanText(siteData?.contact?.address, 200);
+  const maps = cleanText(siteData?.contact?.mapsUrl, 500);
+  const description =
+    cleanText(siteData?.brand?.description || siteData?.hero?.headline, 220) ||
+    `${name} is a local business.`;
+  const origin = cleanText(siteData?.contact?.website, 300).replace(/\/$/, "");
+  const today = new Date().toISOString().slice(0, 10);
+
+  const setText = (path, content) => {
+    files[path] = { content: String(content || ""), encoding: "utf8", binary: false };
+  };
+
+  const robots = [
+    origin ? `# ${name} — ${origin}/` : `# ${name}`,
+    "",
+    "User-agent: *",
+    "Allow: /",
+    "",
+    origin ? `Sitemap: ${origin}/sitemap.xml` : null,
+    "",
+  ]
+    .filter((line) => line != null)
+    .join("\n");
+  setText("robots.txt", robots);
+
+  const llms = [
+    `# ${name}`,
+    "",
+    `> ${description}`,
+    "",
+    "## Site",
+    "",
+    origin ? `- Home: ${origin}/` : "- Home: ./",
+    origin ? `- Privacy: ${origin}/privacy.html` : "- Privacy: ./privacy.html",
+    origin ? `- Terms: ${origin}/terms.html` : "- Terms: ./terms.html",
+    "",
+    "## Facts",
+    "",
+    `- Legal name: ${name}`,
+    `- Brand: ${short}`,
+    address ? `- Address: ${address}` : null,
+    phone ? `- Phone: ${phone}` : null,
+    email ? `- Email: ${email}` : null,
+    maps ? `- Map: ${maps}` : null,
+    "",
+  ]
+    .filter((line) => line != null)
+    .join("\n");
+  setText("llms.txt", llms);
+
+  const locBase = origin || "";
+  const sitemap =
+    `<?xml version="1.0" encoding="UTF-8"?>\n` +
+    `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+    `  <url>\n` +
+    `    <loc>${escapeHtml(locBase ? locBase + "/" : "/")}</loc>\n` +
+    `    <lastmod>${today}</lastmod>\n` +
+    `    <changefreq>weekly</changefreq>\n` +
+    `    <priority>1.0</priority>\n` +
+    `  </url>\n` +
+    `  <url>\n` +
+    `    <loc>${escapeHtml(locBase ? locBase + "/privacy.html" : "/privacy.html")}</loc>\n` +
+    `    <lastmod>${today}</lastmod>\n` +
+    `    <changefreq>yearly</changefreq>\n` +
+    `    <priority>0.3</priority>\n` +
+    `  </url>\n` +
+    `  <url>\n` +
+    `    <loc>${escapeHtml(locBase ? locBase + "/terms.html" : "/terms.html")}</loc>\n` +
+    `    <lastmod>${today}</lastmod>\n` +
+    `    <changefreq>yearly</changefreq>\n` +
+    `    <priority>0.3</priority>\n` +
+    `  </url>\n` +
+    `</urlset>\n`;
+  setText("sitemap.xml", sitemap);
+
+  const manifest = {
+    name,
+    short_name: short,
+    description: cleanText(description, 120),
+    start_url: "/",
+    display: "standalone",
+    background_color: "#ffffff",
+    theme_color: String(siteData?.theme?.primary || "#0a0a0a"),
+    icons: [
+      {
+        src: "/assets/favicon.svg",
+        sizes: "any",
+        type: "image/svg+xml",
+        purpose: "any",
+      },
+      {
+        src: "/assets/apple-touch-icon.png",
+        sizes: "180x180",
+        type: "image/png",
+        purpose: "any",
+      },
+    ],
+  };
+  setText("site.webmanifest", JSON.stringify(manifest, null, 2) + "\n");
+}
+
 function serializeSiteDataModule(siteData) {
   const json = escJson(siteData);
   return `/**
- * Filled by Moonrise Studio for this business.
+ * Business site data for this website.
  */
 export const siteData = ${json};
 
@@ -424,6 +575,104 @@ function replaceFieldText(html, field, value) {
     "i"
   );
   return html.replace(re, `$1${v}$3`);
+}
+
+const VISIT_ICON_PHONE =
+  '<svg class="visit-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.37 1.9.72 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.35 1.85.59 2.81.72A2 2 0 0 1 22 16.92z"/></svg>';
+const VISIT_ICON_EMAIL =
+  '<svg class="visit-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 7 9-7"/></svg>';
+const VISIT_ICON_MAP =
+  '<svg class="visit-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s7-7.2 7-12a7 7 0 1 0-14 0c0 4.8 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/></svg>';
+
+/**
+ * Visit accordion Contact links: fill phone/email/maps or omit empty rows.
+ */
+function buildVisitContactLinksHtml({
+  phone,
+  phoneHref,
+  email,
+  emailHref,
+  mapsUrl,
+  address,
+  mapsLabel,
+}) {
+  const rows = [];
+  if (phone && phoneHref && /^tel:/i.test(phoneHref) && !/^tel:$/i.test(phoneHref)) {
+    rows.push(
+      `<a href="${escapeAttr(phoneHref)}">${VISIT_ICON_PHONE}${escapeHtml(phone)}</a>`
+    );
+  }
+  if (email && emailHref && /^mailto:/i.test(emailHref) && !/^mailto:$/i.test(emailHref)) {
+    rows.push(
+      `<a href="${escapeAttr(emailHref)}">${VISIT_ICON_EMAIL}${escapeHtml(email)}</a>`
+    );
+  }
+  const directionsLabel = mapsLabel || "Get directions";
+  if (mapsUrl) {
+    rows.push(
+      `<a href="${escapeAttr(mapsUrl)}" target="_blank" rel="noopener noreferrer">${VISIT_ICON_MAP}${escapeHtml(
+        directionsLabel
+      )}</a>`
+    );
+  } else if (address) {
+    rows.push(
+      `<a href="#visit">${VISIT_ICON_MAP}${escapeHtml(directionsLabel)}</a>`
+    );
+  }
+  return rows.length ? "\n                    " + rows.join("\n                    ") + "\n                  " : "";
+}
+
+/** Drop empty address-line contact anchors and empty Contact accordion panels. */
+function applyVisitContactPanel(html, opts) {
+  let out = String(html || "");
+  const phone = cleanText(opts?.phone, 40);
+  const email = cleanText(opts?.email, 120);
+  const phoneHref = String(opts?.phoneHref || "");
+  const emailHref = String(opts?.emailHref || "");
+  const mapsUrl = cleanText(opts?.mapsUrl, 500);
+  const address = cleanText(opts?.address, 200);
+  const mapsLabel = cleanText(opts?.mapsLabel, 40) || "Get directions";
+
+  const linksHtml = buildVisitContactLinksHtml({
+    phone,
+    phoneHref,
+    email,
+    emailHref,
+    mapsUrl,
+    address,
+    mapsLabel,
+  });
+
+  out = out.replace(
+    /(<div\b[^>]*class=["'][^"']*visit-contact-links[^"']*["'][^>]*>)([\s\S]*?)(<\/div>)/i,
+    (_m, open, _inner, close) => open + (linksHtml || "") + close
+  );
+
+  // Hide the whole Contact drop when nothing usable remains.
+  out = out.replace(
+    /(<div\b[^>]*class=["'][^"']*visit-drop[^"']*["'][^>]*>\s*<button\b[^>]*id=["']visit-btn-contact["'][\s\S]*?<\/div>\s*<\/div>)/i,
+    (block) => {
+      if (linksHtml) return block.replace(/\s+hidden\b/gi, "");
+      if (/\bhidden\b/i.test(block)) return block;
+      return block.replace(/^(<div\b)/i, '$1 hidden aria-hidden="true"');
+    }
+  );
+
+  // Address card: remove empty phone / email paragraphs (icons-only leftovers).
+  if (!phone) {
+    out = out.replace(
+      /<p>\s*<a\b[^>]*data-ms-field=["']contact\.phoneHref["'][^>]*>[\s\S]*?<\/a>\s*<\/p>/gi,
+      ""
+    );
+  }
+  if (!email) {
+    out = out.replace(
+      /<p>\s*<a\b[^>]*data-ms-field=["']contact\.emailHref["'][^>]*>[\s\S]*?<\/a>\s*<\/p>/gi,
+      ""
+    );
+  }
+
+  return out;
 }
 
 /**
@@ -763,14 +1012,16 @@ function applySiteDataToHtml(html, siteData) {
   out = replaceFieldText(out, "hero.headline", siteData?.hero?.headline || "");
   out = replaceFieldText(out, "hero.ctaLabel", siteData?.hero?.ctaLabel || "Contact us");
   // Brochure template caps .hero-body at 18ch (2–3 words). Widen so a 1–2 line pitch can read.
-  if (!/id=["']moonrise-hero-copy["']/i.test(out)) {
+  if (!/id=["'](?:site|moonrise)-hero-copy["']/i.test(out)) {
     const heroStyle =
-      `<style id="moonrise-hero-copy">` +
+      `<style id="site-hero-copy">` +
       `.hero-copy{max-width:36rem}` +
       `.hero-body{max-width:min(34rem,36ch);font-size:clamp(1.4rem,3.2vw,1.95rem);line-height:1.28;margin-bottom:1.5rem;text-wrap:balance}` +
       `</style>`;
     if (/<\/head>/i.test(out)) out = out.replace(/<\/head>/i, `${heroStyle}</head>`);
     else out = heroStyle + out;
+  } else {
+    out = out.replace(/\bid=["']moonrise-hero-copy["']/gi, 'id="site-hero-copy"');
   }
   out = replaceFieldText(out, "contact.phone", phone);
   out = replaceFieldText(out, "contact.email", email);
@@ -809,6 +1060,17 @@ function applySiteDataToHtml(html, siteData) {
   } else {
     out = out.replace(/href=["']mailto:["']/gi, `href="#contact"`);
   }
+
+  // Visit accordion Contact rows + empty address lines.
+  out = applyVisitContactPanel(out, {
+    phone,
+    phoneHref,
+    email,
+    emailHref,
+    mapsUrl,
+    address,
+    mapsLabel: "Get directions",
+  });
 
   const services = siteData?.services || [];
   out = replaceInnerByAttr(out, "data-ms-list", "services", "\n" + buildServicesGridHtml(services) + "\n          ");
@@ -895,6 +1157,31 @@ function applySiteDataToHtml(html, siteData) {
     return next;
   });
 
+  // Same-page nav: ./#section breaks opaque preview iframes and is unnecessary on a one-pager.
+  out = out.replace(/\bhref=(["'])\.\/#([^"']*)\1/gi, "href=$1#$2$1");
+  out = out.replace(/\bhref=(["'])\/#([^"']*)\1/gi, "href=$1#$2$1");
+  out = out.replace(
+    /(<a\b[^>]*\bclass=["'][^"']*\blogo\b[^"']*["'][^>]*\bhref=["'])(?:\.\/|\/)(["'])/gi,
+    "$1#$2"
+  );
+  out = out.replace(
+    /(<a\b[^>]*data-ms-field=["']brand\.logoText["'][^>]*\bhref=["'])(?:\.\/|\/)(["'])/gi,
+    "$1#$2"
+  );
+
+  // Sticky hero can sit above the open menu for hit-testing; keep chrome clickable.
+  if (!/data-ms-menu-hitfix=/i.test(out)) {
+    const menuFix =
+      `<style data-ms-menu-hitfix="1">` +
+      `html.menu-open .hero{pointer-events:none}` +
+      `html.menu-open .site-header,html.menu-open .menu-screen,html.menu-open .header-inner,html.menu-open .header-inner *{pointer-events:auto}` +
+      `html.menu-open .menu-screen{z-index:5}` +
+      `html.menu-open .header-inner{z-index:6}` +
+      `</style>`;
+    if (/<\/head>/i.test(out)) out = out.replace(/<\/head>/i, `${menuFix}</head>`);
+    else out = menuFix + out;
+  }
+
   return out;
 }
 
@@ -904,28 +1191,68 @@ function patchHtmlDocument(html, siteData) {
 }
 
 /**
- * Inline local CSS into HTML. JS stays as external module src (preview uses blob map).
+ * Inline local CSS into HTML. JS stays as external module src (preview uses data: map).
+ * Editor preview is sandboxed without allow-same-origin, so relative <link> CSS never loads.
  */
 function inlineLocalCssOnly(html, files) {
   let out = String(html || "");
   const readText = (rel) => {
-    const key = String(rel || "").replace(/^\.\//, "");
-    const entry = files[key];
+    const key = String(rel || "")
+      .replace(/^\.\//, "")
+      .replace(/^\//, "")
+      .split("?")[0];
+    const entry = files[key] || files["./" + key];
     if (!entry) return "";
+    if (typeof entry === "string") return entry;
     if (entry.encoding === "base64" || entry.binary) return "";
     return String(entry.content || "");
   };
 
+  const escapeStyleText = (css) =>
+    String(css || "").replace(/<\/style/gi, "<\\/style");
+
+  const replaceLink = (full, href) => {
+    const path = String(href || "")
+      .replace(/^\.\//, "")
+      .replace(/^\//, "")
+      .split("?")[0];
+    if (!path || /^(https?:|data:|blob:)/i.test(path)) return full;
+    const css = readText(path);
+    if (!css) return full;
+    return `<style data-ms-inline="${escapeAttr(path)}">\n${escapeStyleText(css)}\n</style>`;
+  };
+
+  // rel before href (template default)
   out = out.replace(
     /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["']([^"']+)["'][^>]*>/gi,
-    (full, href) => {
-      const path = String(href || "").replace(/^\.\//, "").split("?")[0];
-      if (!path || /^https?:/i.test(path)) return full;
-      const css = readText(path);
-      if (!css) return full;
-      return `<style data-ms-inline="${escapeAttr(path)}">\n${css}\n</style>`;
-    }
+    replaceLink
   );
+  // href before rel
+  out = out.replace(
+    /<link\b[^>]*href=["']([^"']+)["'][^>]*rel=["']stylesheet["'][^>]*>/gi,
+    replaceLink
+  );
+
+  // If any local stylesheet links remain, bundle every css/* file we have.
+  if (/<link\b[^>]*rel=["']stylesheet["'][^>]*href=["'](?!https?:|data:|blob:)[^"']+["']/i.test(out)) {
+    const chunks = [];
+    for (const key of Object.keys(files || {})) {
+      const path = String(key || "").replace(/^\.\//, "");
+      if (!/\.css$/i.test(path)) continue;
+      const css = readText(path);
+      if (css) chunks.push(`/* ${path} */\n${escapeStyleText(css)}`);
+    }
+    if (chunks.length) {
+      const bundle =
+        `<style data-ms-inline-bundle="1">\n${chunks.join("\n\n")}\n</style>`;
+      if (/<\/head>/i.test(out)) out = out.replace(/<\/head>/i, bundle + "\n</head>");
+      else out = bundle + out;
+      out = out.replace(
+        /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["'](?!https?:|data:|blob:)[^"']+["'][^>]*>/gi,
+        ""
+      );
+    }
+  }
 
   return out;
 }
@@ -1009,6 +1336,8 @@ function fillTemplateFiles(templateFiles, ctx, copy, stockMedia, enrichment) {
       binary: false,
     };
   }
+
+  applyPersonalizedMetaFiles(files, siteData);
 
   const indexHtml = fileEntryContent(files["index.html"]);
   // CSS-only inline fallback for environments without siteFiles; JS stays external.

@@ -180,6 +180,7 @@
     { "source": "/public-orders", "destination": "/api" },
     { "source": "/publish", "destination": "/api" },
     { "source": "/unpublish", "destination": "/api" },
+    { "source": "/projects/delete", "destination": "/api" },
     { "source": "/discovery-scan", "destination": "/api" },
     { "source": "/domain", "destination": "/api" },
     { "source": "/resolve-maps", "destination": "/api" },

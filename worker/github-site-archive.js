@@ -124,35 +124,48 @@ function buildArchiveFiles(project, { reason, slug } = {}) {
     archivedAt: now,
   };
 
+  const businessLabel = meta.businessName || "Business website";
   const readme = [
-    `# ${meta.businessName || "Moonrise site"}`,
+    `# ${businessLabel}`,
     "",
-    "Private Moonrise ops archive. Recover source here, then redesign or redeploy from Studio.",
+    liveUrl ? `Live site: ${liveUrl}` : "Website source archive.",
     "",
-    `- **Project id:** \`${meta.projectId || ""}\``,
-    `- **Status:** ${meta.status || "unknown"}`,
-    `- **Live URL:** ${liveUrl || "(not published)"}`,
-    `- **Last archive:** ${reason || "unknown"} at ${now}`,
-    "",
-    "Source of truth for edits is `index.html` (and any extra pages from imports).",
+    "Edit `index.html` and the files in this repository.",
     "",
   ].join("\n");
 
+  const scrubProductMentions = (text) =>
+    String(text || "")
+      .replace(/\bMoonrise(?:\s+Studio)?\b/gi, "")
+      .replace(/\btrymoonrise\.com\b/gi, "")
+      .replace(/\bMasterVault\b/gi, "")
+      .replace(/Filled by\s+for this business\./gi, "Business site data.")
+      .replace(/[ \t]+\n/g, "\n");
+
   /** @type {Map<string, string>} */
   const files = new Map();
-  files.set("index.html", html);
+  files.set("index.html", scrubProductMentions(html));
   files.set("README.md", readme);
-  files.set("moonrise.json", JSON.stringify(meta, null, 2) + "\n");
+  // Ops metadata only (not shown on the live site).
+  files.set("site.json", JSON.stringify(meta, null, 2) + "\n");
 
   const siteFiles = ctx.siteFiles && typeof ctx.siteFiles === "object" ? ctx.siteFiles : null;
   if (siteFiles) {
     for (const [rawPath, content] of Object.entries(siteFiles)) {
       const path = normalizeSitePath(rawPath);
-      if (!path || path === "index.html" || path === "README.md" || path === "moonrise.json") continue;
+      if (
+        !path ||
+        path === "index.html" ||
+        path === "README.md" ||
+        path === "site.json" ||
+        path === "moonrise.json"
+      ) {
+        continue;
+      }
       // Skip non-text blobs / huge paths
       if (!/\.(html?|css|js|mjs|json|svg|txt|md|webmanifest)$/i.test(path)) continue;
       if (typeof content === "string") {
-        files.set(path, content);
+        files.set(path, scrubProductMentions(content));
         continue;
       }
       if (
@@ -162,7 +175,7 @@ function buildArchiveFiles(project, { reason, slug } = {}) {
         content.encoding !== "base64" &&
         !content.binary
       ) {
-        files.set(path, content.content);
+        files.set(path, scrubProductMentions(content.content));
       }
     }
   }
@@ -217,18 +230,21 @@ async function getRepo(owner, name) {
   }
 }
 
-async function readMoonriseProjectId(owner, name) {
-  try {
-    const file = await githubRequest(
-      "GET",
-      `/repos/${owner}/${name}/contents/moonrise.json`
-    );
-    const content = Buffer.from(String(file?.content || ""), "base64").toString("utf8");
-    const parsed = JSON.parse(content);
-    return parsed?.projectId ? String(parsed.projectId) : null;
-  } catch (_) {
-    return null;
+async function readArchiveProjectId(owner, name) {
+  for (const metaPath of ["site.json", "moonrise.json"]) {
+    try {
+      const file = await githubRequest(
+        "GET",
+        `/repos/${owner}/${name}/contents/${metaPath}`
+      );
+      const content = Buffer.from(String(file?.content || ""), "base64").toString("utf8");
+      const parsed = JSON.parse(content);
+      if (parsed?.projectId) return String(parsed.projectId);
+    } catch (_) {
+      /* try next */
+    }
   }
+  return null;
 }
 
 async function createPrivateRepo(owner, name, description) {
@@ -283,10 +299,9 @@ async function waitForDefaultBranch(owner, name, attempts = 8) {
 async function ensurePrivateRepo(project, { buildSlug } = {}) {
   const owner = archiveOwner();
   const ctx = projectContext(project);
-  const description = `Moonrise site archive · ${project?.id || ""} · ${project?.business_name || ""}`.slice(
-    0,
-    350
-  );
+  const description = String(project?.business_name || "Business website")
+    .trim()
+    .slice(0, 350);
 
   const stickyFull = String(ctx.archiveGithubRepo || "")
     .trim()
@@ -304,12 +319,12 @@ async function ensurePrivateRepo(project, { buildSlug } = {}) {
   let name = buildArchiveRepoName(project, buildSlug);
   let repo = await getRepo(owner, name);
   if (repo) {
-    const otherId = await readMoonriseProjectId(owner, name);
+    const otherId = await readArchiveProjectId(owner, name);
     if (otherId && project?.id && otherId !== String(project.id)) {
       name = buildArchiveRepoNameWithId(project, buildSlug);
       repo = await getRepo(owner, name);
     } else if (!otherId && project?.id) {
-      // Empty/init repo without moonrise.json — claim it for this project.
+      // Empty/init repo without site.json — claim it for this project.
     }
   }
 
@@ -359,8 +374,8 @@ async function commitSiteFiles({ owner, name, files, message, authorName, author
     tree: tree.sha,
     parents: [headSha],
     author: {
-      name: authorName || "Moonrise",
-      email: authorEmail || "archive@trymoonrise.com",
+      name: authorName || "Site Archive",
+      email: authorEmail || "noreply@users.noreply.github.com",
       date: new Date().toISOString(),
     },
   });
@@ -471,6 +486,107 @@ async function archiveProjectToGithubSafe(supabase, project, opts = {}) {
   }
 }
 
+function parseArchiveFullName(raw) {
+  const cleaned = String(raw || "")
+    .trim()
+    .replace(/^https?:\/\/github\.com\//i, "")
+    .replace(/\.git$/i, "");
+  if (!cleaned.includes("/")) return null;
+  const [owner, name] = cleaned.split("/");
+  if (!owner || !name) return null;
+  return { owner, name };
+}
+
+function isSafeArchiveRepoName(name) {
+  const n = String(name || "");
+  return n.startsWith(RESERVED_PREFIX) && n.length <= MAX_REPO_NAME && /^[a-z0-9-]+$/i.test(n);
+}
+
+/**
+ * Candidate archive repo names for a project (sticky + deterministic slug forms).
+ * Only Moonrise-owned `site-*` repos under the archive owner are considered.
+ */
+function listArchiveRepoCandidates(project) {
+  const owner = archiveOwner();
+  const ctx = projectContext(project);
+  /** @type {Map<string, { owner: string, name: string, sticky: boolean }>} */
+  const byKey = new Map();
+
+  const sticky = parseArchiveFullName(ctx.archiveGithubRepo || ctx.archiveGithubUrl || "");
+  if (sticky && sticky.owner === owner && isSafeArchiveRepoName(sticky.name)) {
+    byKey.set(`${sticky.owner}/${sticky.name}`, { ...sticky, sticky: true });
+  }
+
+  for (const name of [
+    buildArchiveRepoName(project),
+    buildArchiveRepoNameWithId(project),
+  ]) {
+    if (!isSafeArchiveRepoName(name)) continue;
+    const key = `${owner}/${name}`;
+    if (!byKey.has(key)) byKey.set(key, { owner, name, sticky: false });
+  }
+
+  return [...byKey.values()];
+}
+
+/**
+ * Delete the private GitHub archive repo(s) for a project.
+ * Never deletes repos outside the archive owner or without the site- prefix.
+ */
+async function deleteArchiveReposForProject(project) {
+  if (!archiveEnabled()) {
+    return { skipped: true, reason: "disabled_or_no_token", deleted: [] };
+  }
+  if (!project?.id) {
+    const err = new Error("Project id required to delete GitHub archive.");
+    err.status = 400;
+    throw err;
+  }
+
+  const candidates = listArchiveRepoCandidates(project);
+  const deleted = [];
+  const skipped = [];
+
+  for (const candidate of candidates) {
+    const { owner, name, sticky } = candidate;
+    const fullName = `${owner}/${name}`;
+    const repo = await getRepo(owner, name);
+    if (!repo) {
+      skipped.push({ fullName, reason: "missing" });
+      continue;
+    }
+
+    const archivedProjectId = await readArchiveProjectId(owner, name);
+    if (archivedProjectId && archivedProjectId !== String(project.id)) {
+      skipped.push({ fullName, reason: "other_project" });
+      continue;
+    }
+    // Non-sticky slug matches without site.json could collide — only delete when sticky or id matches.
+    if (!archivedProjectId && !sticky) {
+      const id = shortProjectId(project.id);
+      if (!id || !name.endsWith(`-${id}`)) {
+        skipped.push({ fullName, reason: "unverified" });
+        continue;
+      }
+    }
+
+    await githubRequest("DELETE", `/repos/${owner}/${name}`);
+    deleted.push(fullName);
+  }
+
+  return { deleted, skipped };
+}
+
+async function deleteArchiveReposForProjectSafe(project) {
+  try {
+    return await deleteArchiveReposForProject(project);
+  } catch (e) {
+    const message = e?.message || String(e);
+    console.warn("GitHub site archive delete failed:", project?.id, message);
+    return { ok: false, error: message, deleted: [] };
+  }
+}
+
 module.exports = {
   archiveOwner,
   archiveEnabled,
@@ -482,4 +598,7 @@ module.exports = {
   commitSiteFiles,
   archiveProjectToGithub,
   archiveProjectToGithubSafe,
+  listArchiveRepoCandidates,
+  deleteArchiveReposForProject,
+  deleteArchiveReposForProjectSafe,
 };

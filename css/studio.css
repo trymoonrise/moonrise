@@ -9181,16 +9181,8 @@ body.ms-lb-pane-resizing .ms-lb-pane-resizer::before {
 }
 
 .ms-lb-loading-copy {
-  /* Status words hidden while generating — bar + % only. */
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
+  /* Never show generate status words — bar + % only. */
+  display: none !important;
 }
 
 body.ms-lb-generating .ms-lb-loading-inner {
@@ -12699,17 +12691,19 @@ body.ms-lb-onboarding .ms-lb-mode {
 .ms-lb-logo-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.28rem;
+  gap: 0.5rem;
+  margin-top: 0.15rem;
 }
 
 .ms-lb-logo-actions .ms-btn {
-  flex: 1 1 calc(33.333% - 0.2rem);
-  min-width: 4.25rem;
+  flex: 1 1 calc(33.333% - 0.35rem);
+  min-width: 5.5rem;
   width: auto;
 }
 
 .ms-lb-logo-actions #lb-logo-remove {
   flex: 1 1 100%;
+  min-width: 100%;
 }
 
 .ms-lb-photos-list {
@@ -13146,7 +13140,7 @@ body.ms-lb-onboarding .ms-lb-mode {
 .ms-lb-domain-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.28rem;
+  gap: 0.5rem;
 }
 
 .ms-lb-domain-actions .ms-btn {
