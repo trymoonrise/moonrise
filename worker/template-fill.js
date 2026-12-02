@@ -312,13 +312,57 @@ function replaceFieldText(html, field, value) {
   return html.replace(re, `$1${v}$3`);
 }
 
+/**
+ * Replace the inner HTML of the first element that has attrName="attrValue".
+ * Depth-walks to the matching close tag so nested </svg>, </figure>, </span>, etc.
+ * cannot truncate the host (unlike a non-greedy regex to the first </...>).
+ */
 function replaceInnerByAttr(html, attrName, attrValue, innerHtml) {
-  const re = new RegExp(
-    `(<[^>]*\\b${attrName}=["']${attrValue}["'][^>]*>)([\\s\\S]*?)(</[^>]+>)`,
+  const src = String(html || "");
+  const attr = String(attrName || "");
+  const value = String(attrValue || "");
+  if (!src || !attr) return src;
+
+  const openRe = new RegExp(
+    `<([a-zA-Z][\\w:-]*)\\b[^>]*\\b${attr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}=["']${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["'][^>]*>`,
     "i"
   );
-  if (!re.test(html)) return html;
-  return html.replace(re, `$1${innerHtml}$3`);
+  const openMatch = openRe.exec(src);
+  if (!openMatch) return src;
+
+  const tagName = openMatch[1];
+  const openStart = openMatch.index;
+  const openEnd = openStart + openMatch[0].length;
+  const openTag = openMatch[0];
+
+  // Void / self-closing hosts have no inner HTML to replace.
+  if (/\/>\s*$/.test(openTag) || /^(area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/i.test(tagName)) {
+    return src;
+  }
+
+  const tagRe = new RegExp(`</?${tagName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b[^>]*>`, "gi");
+  tagRe.lastIndex = openEnd;
+  let depth = 1;
+  let closeStart = -1;
+  let closeEnd = -1;
+  let m;
+  while ((m = tagRe.exec(src))) {
+    const token = m[0];
+    if (/^<\//.test(token)) {
+      depth -= 1;
+      if (depth === 0) {
+        closeStart = m.index;
+        closeEnd = m.index + token.length;
+        break;
+      }
+      continue;
+    }
+    // Sibling/nested opens of the same tag (ignore self-closing).
+    if (!/\/>\s*$/.test(token)) depth += 1;
+  }
+
+  if (closeStart < 0) return src;
+  return src.slice(0, openEnd) + innerHtml + src.slice(closeStart);
 }
 
 function buildServicesGridHtml(services) {

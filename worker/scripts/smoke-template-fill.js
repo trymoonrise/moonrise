@@ -86,6 +86,25 @@ async function main() {
   if (/data-ms-inline=["']js\//i.test(html)) fail("index should not inline ES modules");
   if (/hero-barber|services\/haircut\.jpg/i.test(html)) fail("relative barber media fallback leaked");
 
+  // Nested list replace must wipe template placeholders, not append beside them.
+  // Avoid matching CSS class fragments like "btn-primary service-drawer".
+  if (
+    />\s*Primary service\s*</i.test(html) ||
+    />\s*Second service\s*</i.test(html) ||
+    />\s*Third service\s*</i.test(html)
+  ) {
+    fail("template placeholder services still present after fill");
+  }
+  const browseItems = html.match(/class=["']browse-item["']/gi) || [];
+  if (browseItems.length !== 3) {
+    fail("expected exactly 3 browse-item buttons, got " + browseItems.length);
+  }
+  const galleryFigures = html.match(/class=["'][^"']*gallery-item[^"']*["']/gi) || [];
+  if (galleryFigures.length < 1) fail("gallery missing filled figures");
+  if ((html.match(/How do I get in touch\?/gi) || []).length > 1) {
+    fail("FAQ list still contains duplicated template questions");
+  }
+
   const embed = mapsEmbedUrl(ctx.address, ctx.mapsUrl);
   if (!/Jefferson/i.test(embed)) fail("mapsEmbedUrl should prefer street address");
 
@@ -96,6 +115,21 @@ async function main() {
   if (!siteFiles["js/site-data.js"]) fail("siteFiles missing site-data.js");
   if (!siteFiles["css/tokens.css"]) fail("siteFiles missing tokens.css");
   if (!siteFiles["js/main.js"]) fail("siteFiles missing main.js");
+
+  const { ensureContactFormHtml } = require("../contact-endpoint");
+  const withContact = ensureContactFormHtml(html, {
+    businessName: ctx.businessName,
+    phone: ctx.phone,
+  });
+  if (/<footerclass=/i.test(withContact)) {
+    fail("contact inject mangled footer into <footerclass=...>");
+  }
+  if (!/<footer\s+class=["']site-footer["']/i.test(withContact)) {
+    fail("footer class attribute should remain intact after contact inject");
+  }
+  if (!/moonrise-contact-section/i.test(withContact) && !/<form\b/i.test(html)) {
+    fail("contact form should be injected when template has no form");
+  }
 
   console.log("OK — filled", Object.keys(siteFiles).length, "siteFiles; index", html.length, "chars");
   console.log("embed:", embed.slice(0, 96) + "…");

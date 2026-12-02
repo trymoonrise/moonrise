@@ -113,7 +113,8 @@ function ensureContactFormHtml(html, meta) {
     `</style>\n`;
 
   if (/<footer[\s>]/i.test(src)) {
-    return src.replace(/<footer[\s>]/i, section + "<footer");
+    // Keep the whitespace or ">" that follows <footer so we never emit <footerclass=...>.
+    return src.replace(/<footer([\s>])/i, section + "<footer$1");
   }
   if (/<\/body>/i.test(src)) {
     return src.replace(/<\/body>/i, section + "</body>");

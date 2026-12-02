@@ -3,6 +3,29 @@
   "repo": "trymoonrise/moonrise",
   "updates": [
     {
+      "version": "3.3.2",
+      "date": "2026-12-01",
+      "title": "Template fill keeps brochure HTML intact",
+      "tag": "v3.3.2",
+      "url": "https://github.com/trymoonrise/moonrise/releases/tag/v3.3.2",
+      "sections": [
+        {
+          "heading": "Worker",
+          "fixes": [
+            "Template fill replaces whole services, gallery, FAQ, and hours lists so placeholder Primary service leftovers no longer stay in the HTML.",
+            "Injecting the contact form no longer turns the site footer into a broken footerclass tag."
+          ]
+        },
+        {
+          "heading": "Studio",
+          "added": [
+            "Discovery scan results show as a compact stage progress bar instead of a long checklist.",
+            "QR business card opens as a flat modern window without the 3D sway."
+          ]
+        }
+      ]
+    },
+    {
       "version": "3.3.1",
       "date": "2026-12-01",
       "title": "Template fill matches the brochure site end to end",

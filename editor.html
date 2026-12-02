@@ -494,7 +494,7 @@ html[data-ms-mode=dark] #ms-boot .ms-boot-bar{background:rgba(245,245,245,.14)}
                     <button type="button" class="ms-btn ms-btn-secondary" id="lb-discovery-scan">Scan live site</button>
                   </div>
                   <p class="ms-muted ms-lb-widget-hint" id="lb-discovery-feedback"></p>
-                  <ul class="ms-lb-discovery-scan" id="lb-discovery-scan-results" hidden></ul>
+                  <div class="ms-lb-discovery-scan" id="lb-discovery-scan-results" hidden></div>
                 </div>
               </div>
             </div>
@@ -984,13 +984,13 @@ html[data-ms-mode=dark] #ms-boot .ms-boot-bar{background:rgba(245,245,245,.14)}
   <div class="ms-lb-qr" id="lb-qr-modal" hidden>
     <button type="button" class="ms-lb-qr-backdrop" id="lb-qr-close-backdrop" aria-label="Close"></button>
     <div class="ms-lb-qr-stage" role="dialog" aria-modal="true" aria-labelledby="lb-qr-name">
-      <button type="button" class="ms-lb-qr-close" id="lb-qr-close" aria-label="Close">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
-      </button>
       <div class="ms-lb-qr-scene" id="lb-qr-scene">
         <div class="ms-lb-qr-float" id="lb-qr-float">
           <div class="ms-lb-qr-card" id="lb-qr-card">
             <div class="ms-lb-qr-card-face">
+              <button type="button" class="ms-lb-qr-close" id="lb-qr-close" aria-label="Close">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+              </button>
               <div class="ms-lb-qr-card-inner">
                 <div class="ms-lb-qr-card-copy">
                   <a class="ms-lb-qr-name" id="lb-qr-name" href="#" target="_blank" rel="noopener noreferrer">Business</a>
