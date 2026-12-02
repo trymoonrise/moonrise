@@ -221,6 +221,8 @@ const {
   formatStockMediaForPrompt,
   rewriteStockPathsInHtml,
   ensureStockMediaInHtml,
+  isDeadMediaUrl,
+  DEAD_MEDIA_MARKERS,
 } = require("./stock-media");
 const { formatForPrompt: formatConnectedServices } = require("../js/site-features");
 
@@ -1556,5 +1558,7 @@ module.exports = {
   parseHexColor,
   selectStockMedia,
   ensureStockMediaInHtml,
+  isDeadMediaUrl,
+  DEAD_MEDIA_MARKERS,
   ensureDiscoveryOptimizationHtml,
 };

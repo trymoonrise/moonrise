@@ -191,6 +191,8 @@ const {
   applyStyleFamily,
   selectStockMedia,
   ensureStockMediaInHtml,
+  isDeadMediaUrl,
+  DEAD_MEDIA_MARKERS,
   ensureDiscoveryOptimizationHtml,
   ensurePaletteContrast,
   assessSiteCompleteness,
@@ -3900,7 +3902,9 @@ function finalizeGeneratedHtml(html, ctx, stockMedia, options = {}) {
   }
   out = sanitizeGeneratedCopy(out);
   out = ensurePaletteContrast(out);
-  if (stockMedia && !templateFill) {
+  // Repair relative / dead / placeholder images for every generation path
+  // (template-fill still needs this so gallery never ships broken assets/* paths).
+  if (stockMedia) {
     try {
       out = ensureStockMediaInHtml(out, stockMedia);
     } catch (_) {
@@ -4000,6 +4004,8 @@ async function generateWithOpenRouter(rawCtx, presetPack, plan, activity) {
         "",
         "Write copy for a brochure website filled from a fixed template.",
         "Return precise JSON only. Do not invent reviews, awards, or missing contact facts.",
+        "For this brochure template, headline must be one short sentence (about 12–18 words) that says what the business is and who it helps.",
+        "Do not return a 2–3 word hook. Keep it under two lines. Prefer lede as a matching one-sentence business pitch.",
       ].join("\n"),
       user: buildCopyUserPrompt(ctx, shellPlan),
       temperature: 0.55,
@@ -6589,6 +6595,44 @@ function injectSiteVisitBeacon(html, project) {
   return src + tag;
 }
 
+function stockMediaForProject(project) {
+  const ctx =
+    project?.business_context && typeof project.business_context === "object"
+      ? project.business_context
+      : {};
+  return selectStockMedia({
+    businessName: project?.business_name || ctx.businessName || "",
+    category: ctx.category || "",
+    description: ctx.description || "",
+  });
+}
+
+/** Swap known-dead CDN URLs in HTML/JS payloads so republish heals broken galleries. */
+function replaceDeadMediaUrlsInText(text, stockMedia) {
+  let out = String(text || "");
+  const pool = (stockMedia?.images?._all || []).filter(
+    (url) => /^https:\/\//i.test(String(url || "")) && !isDeadMediaUrl(url)
+  );
+  if (pool.length && Array.isArray(DEAD_MEDIA_MARKERS) && DEAD_MEDIA_MARKERS.length) {
+    let cursor = 0;
+    for (const marker of DEAD_MEDIA_MARKERS) {
+      const escaped = String(marker).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(`https:\\/\\/[^"'\\s]*${escaped}[^"'\\s]*`, "gi");
+      out = out.replace(re, () => {
+        const next = pool[cursor % pool.length];
+        cursor += 1;
+        return next;
+      });
+    }
+  }
+  // Empty tel:/mailto: controls (template defaults when phone/email missing).
+  out = out.replace(/href=(["'])tel:(?:\+)?\1/gi, 'href="#contact"');
+  out = out.replace(/href=(["'])mailto:\1/gi, 'href="#contact"');
+  out = out.replace(/"ctaHref"\s*:\s*"tel:"/g, '"ctaHref":"#contact"');
+  out = out.replace(/"phoneHref"\s*:\s*"tel:"/g, '"phoneHref":"#contact"');
+  return out;
+}
+
 function preparePublishedHtml(project, options = {}) {
   const ctx =
     project.business_context && typeof project.business_context === "object"
@@ -6603,13 +6647,29 @@ function preparePublishedHtml(project, options = {}) {
       '<head$1>\n<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
     );
   }
+  const stockMedia = stockMediaForProject(project);
+  try {
+    html = replaceDeadMediaUrlsInText(html, stockMedia);
+    html = ensureStockMediaInHtml(html, stockMedia);
+  } catch (_) {
+    /* keep html */
+  }
   html = scrubBrokenRelativeHeroSrcset(html);
+  const publishPhone =
+    project.business_context && typeof project.business_context === "object"
+      ? String(project.business_context.phone || "").trim()
+      : "";
+  const publishTel = publishPhone.replace(/\D/g, "");
+  if (publishTel) {
+    const publishPhoneHref = `tel:+${publishTel.replace(/^\+/, "")}`;
+    html = html.replace(/href=(["'])tel:(?:\+)?\1/gi, `href="${publishPhoneHref}"`);
+  } else {
+    html = html.replace(/href=(["'])tel:(?:\+)?\1/gi, 'href="#contact"');
+    html = html.replace(/href=(["'])mailto:\1/gi, 'href="#contact"');
+  }
   html = ensureContactFormHtml(html, {
     businessName: project.business_name,
-    phone:
-      project.business_context && typeof project.business_context === "object"
-        ? project.business_context.phone
-        : "",
+    phone: publishPhone,
   });
   html = applySiteFeatureBlocks(html, readSiteFeatureConfig(project.business_context));
   // Re-apply discovery with the live URL so canonical / OG / JSON-LD match publish.
@@ -7466,8 +7526,16 @@ function buildVercelPublishFiles(project, options = {}) {
       if (payload.encoding === "base64" || payload.binary) {
         filesByPath.set(path, { data: payload.content, encoding: "base64" });
       } else {
+        let text = String(payload.content || "");
+        if (/^js\/site-data\.js$/i.test(path) || /\.(?:html?|js|css|json|txt|webmanifest|xml)$/i.test(path)) {
+          try {
+            text = replaceDeadMediaUrlsInText(text, stockMediaForProject(project));
+          } catch (_) {
+            /* keep original */
+          }
+        }
         filesByPath.set(path, {
-          data: Buffer.from(payload.content, "utf8").toString("base64"),
+          data: Buffer.from(text, "utf8").toString("base64"),
           encoding: "base64",
         });
       }
@@ -8325,8 +8393,36 @@ function placeIdFromMapsUrl(mapsUrl) {
     raw.match(/!1s(0x[0-9a-f]+:0x[0-9a-f]+)/i) ||
     raw.match(/!19s(ChIJ[\w-]+)/) ||
     raw.match(/place_id[=:](ChIJ[\w-]+)/i) ||
+    raw.match(/[?&]query_place_id=(ChIJ[\w-]+)/i) ||
     raw.match(/\/g\/([\w]+)/);
   return m ? m[1] : "";
+}
+
+/** True when both URLs point at the same Google place (exact URL or shared place id). */
+function sameMapsPlace(a, b) {
+  const left = String(a || "").trim();
+  const right = String(b || "").trim();
+  if (!left || !right) return false;
+  if (left === right) return true;
+  const strip = (u) => u.split("#")[0].replace(/\/$/, "");
+  if (strip(left) === strip(right)) return true;
+  const idA = placeIdFromMapsUrl(left);
+  const idB = placeIdFromMapsUrl(right);
+  return !!(idA && idB && idA === idB);
+}
+
+function canonicalMapsPlaceUrl(placeId, name, fallbackUrl) {
+  const pid = String(placeId || "").trim();
+  if (/^ChIJ[\w-]+$/i.test(pid)) {
+    const q = encodeURIComponent(String(name || "business").trim() || "business");
+    return (
+      "https://www.google.com/maps/search/?api=1&query=" +
+      q +
+      "&query_place_id=" +
+      encodeURIComponent(pid)
+    );
+  }
+  return String(fallbackUrl || "").trim();
 }
 
 function coordsFromMapsUrl(mapsUrl) {
@@ -8459,25 +8555,43 @@ async function followMapsRedirects(startUrl) {
   return { finalUrl: current, html: "", status: 0 };
 }
 
-function leadRowToMapsDetails(data, mapsUrl) {
+function leadRowToMapsDetails(data, mapsUrl, opts) {
   if (!data?.business_name) return null;
+  const options = opts && typeof opts === "object" ? opts : {};
+  const callerMaps = String(mapsUrl || "").trim();
+  const leadMaps = String(data.maps_url || "").trim();
+  const samePlace = !callerMaps || !leadMaps || sameMapsPlace(callerMaps, leadMaps);
   const rating = Number(data.rating);
   const reviewCount = Number(data.review_count);
-  return {
+  // Always keep the caller's Maps URL when provided — never steal another listing's place.
+  const safeMaps = callerMaps || leadMaps;
+  const base = {
     businessName: String(data.business_name || "").trim(),
     phone: String(data.phone || "").trim(),
     address: String(data.address || data.city_state_zip || "").trim(),
     category: String(data.category || "").trim(),
-    mapsUrl: String(data.maps_url || mapsUrl).trim(),
+    mapsUrl: safeMaps,
     website: String(data.website_url || "").trim(),
     hours: String(data.hours || data.full_hours || "").trim(),
-    description: String(data.review_quote || "").trim(),
-    reviewQuote: String(data.review_quote || "").trim(),
-    imageUrl: String(data.image_url || "").trim(),
-    rating: Number.isFinite(rating) && rating > 0 ? rating : null,
-    reviewCount: Number.isFinite(reviewCount) && reviewCount >= 0 ? reviewCount : null,
-    source: "leads",
+    description: "",
+    reviewQuote: "",
+    imageUrl: "",
+    rating: null,
+    reviewCount: null,
+    source: options.nameOnly ? "leads-name" : "leads",
   };
+  if (samePlace) {
+    base.description = String(data.review_quote || "").trim();
+    base.reviewQuote = String(data.review_quote || "").trim();
+    base.imageUrl = String(data.image_url || "").trim();
+    base.rating = Number.isFinite(rating) && rating > 0 ? rating : null;
+    base.reviewCount = Number.isFinite(reviewCount) && reviewCount >= 0 ? reviewCount : null;
+    if (!options.nameOnly) base.website = String(data.website_url || "").trim();
+  } else if (options.nameOnly) {
+    // Same trade name, different Maps place: contact hints only — no reviews/photos/site.
+    base.website = "";
+  }
+  return base;
 }
 
 async function lookupLeadByMaps(mapsUrl, businessName) {
@@ -8493,7 +8607,7 @@ async function lookupLeadByMaps(mapsUrl, businessName) {
         .eq("maps_url", u)
         .limit(1)
         .maybeSingle();
-      const mapped = leadRowToMapsDetails(data, mapsUrl);
+      const mapped = leadRowToMapsDetails(data, mapsUrl, { nameOnly: false });
       if (mapped) return mapped;
     }
 
@@ -8505,7 +8619,7 @@ async function lookupLeadByMaps(mapsUrl, businessName) {
         .ilike("business_name", name)
         .limit(1)
         .maybeSingle();
-      const mapped = leadRowToMapsDetails(data, mapsUrl);
+      const mapped = leadRowToMapsDetails(data, mapsUrl, { nameOnly: true });
       if (mapped) return mapped;
     }
     return null;
@@ -8665,7 +8779,13 @@ async function resolveGoogleMapsPlace(rawUrl) {
   details.category = sanitizeUserText(details.category || "", 80);
   details.phone = sanitizeUserText(details.phone || "", 40);
   details.address = sanitizeUserText(details.address || "", 200);
-  details.mapsUrl = sanitizeUserText(details.mapsUrl || finalUrl, 800);
+  const resolvedMaps = sanitizeUserText(details.mapsUrl || finalUrl, 800);
+  const pinnedMaps = canonicalMapsPlaceUrl(
+    placeId || placeIdFromMapsUrl(resolvedMaps) || placeIdFromMapsUrl(rawUrl),
+    details.businessName,
+    resolvedMaps
+  );
+  details.mapsUrl = sanitizeUserText(pinnedMaps || resolvedMaps, 800);
   details.website = sanitizeUserText(details.website || "", 500);
   details.hours = sanitizeUserText(details.hours || "", 200);
   details.reviewQuote = sanitizeUserText(details.reviewQuote || details.description || "", 500);

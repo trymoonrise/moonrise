@@ -4,7 +4,7 @@
   "match": "/physical therap|physio|rehab|sports medicine|occupational therap/i",
   "folder": "worker/stock/physicaltherapy",
   "images": [
-    "photo-1576091160550-2173dba07efd",
+    "photo-1581594693702-fbdc51b2763b",
     "photo-1571019613454-1cb2f99b2d8b",
     "photo-1574680096145-d05b474e2155",
     "photo-1518611012118-696072aa579a",
@@ -14,11 +14,11 @@
     "pexels-4506106",
     "pexels-3823204",
     "pexels-3764011",
-    "photo-1551076805-e1869033fa41",
+    "photo-1584982751601-97dcc096659c",
     "photo-1516574187841-cb9cc2ca948b"
   ],
   "imageUrls": [
-    "https://images.unsplash.com/photo-1576091160550-2173dba07efd?auto=format&fit=crop&w=1600&q=80",
+    "https://images.unsplash.com/photo-1581594693702-fbdc51b2763b?auto=format&fit=crop&w=1600&q=80",
     "https://images.unsplash.com/photo-1571019613454-1cb2f99b2d8b?auto=format&fit=crop&w=1600&q=80",
     "https://images.unsplash.com/photo-1574680096145-d05b474e2155?auto=format&fit=crop&w=1600&q=80",
     "https://images.unsplash.com/photo-1518611012118-696072aa579a?auto=format&fit=crop&w=1600&q=80",
@@ -28,7 +28,7 @@
     "https://images.pexels.com/photos/4506106/pexels-photo-4506106.jpeg?auto=compress&cs=tinysrgb&w=1600",
     "https://images.pexels.com/photos/3823204/pexels-photo-3823204.jpeg?auto=compress&cs=tinysrgb&w=1600",
     "https://images.pexels.com/photos/3764011/pexels-photo-3764011.jpeg?auto=compress&cs=tinysrgb&w=1600",
-    "https://images.unsplash.com/photo-1551076805-e1869033fa41?auto=format&fit=crop&w=1600&q=80",
+    "https://images.unsplash.com/photo-1584982751601-97dcc096659c?auto=format&fit=crop&w=1600&q=80",
     "https://images.unsplash.com/photo-1516574187841-cb9cc2ca948b?auto=format&fit=crop&w=1600&q=80"
   ],
   "videos": [

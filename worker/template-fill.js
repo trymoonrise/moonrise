@@ -5,6 +5,7 @@
 "use strict";
 
 const { cloneTemplateFiles } = require("./github-site-template");
+const { isDeadMediaUrl } = require("./stock-media");
 
 function escJson(value) {
   return JSON.stringify(value, null, 2);
@@ -30,6 +31,78 @@ function shortBrand(name) {
   return parts.slice(0, 2).join(" ");
 }
 
+function placeFromAddress(address) {
+  const parts = String(address || "")
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (parts.length >= 3) {
+    return parts[parts.length - 2].replace(/\b[A-Z]{2}\s+\d{5}(?:-\d{4})?$/i, "").trim();
+  }
+  if (parts.length === 2) {
+    return parts[1].replace(/\b[A-Z]{2}\s+\d{5}(?:-\d{4})?$/i, "").trim();
+  }
+  return "";
+}
+
+/** Ultra-short hooks like "Care close to" leave the hero empty — prefer a 1–2 line pitch. */
+function isThinHeroHeadline(value) {
+  const text = cleanText(value, 160);
+  if (!text) return true;
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length < 5) return true;
+  if (text.length < 36) return true;
+  if (/\b(to|for|a|an|the|and|or|of|in|at|with|our|your)$/i.test(text)) return true;
+  return false;
+}
+
+function softenHeroPitch(text, ctx) {
+  let out = cleanText(text, 140);
+  if (!out) return "";
+  const name = cleanText(ctx?.businessName || ctx?.business_name, 80);
+  if (name) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    out = out.replace(new RegExp(`^${escaped}\\s+(is|provides|offers)\\s+`, "i"), "");
+    out = out.replace(new RegExp(escaped, "ig"), "this home");
+  }
+  const place = placeFromAddress(ctx?.address);
+  if (place) {
+    out = out.replace(/\bat\s+\d{1,6}\b[\s\S]*?(?=[.!?]|$)/gi, `in ${place}`);
+  }
+  out = out.replace(/\s+/g, " ").replace(/^[^a-zA-Z0-9]+/, "").trim();
+  if (out) out = out.charAt(0).toUpperCase() + out.slice(1);
+  if (out && !/[.!?]$/.test(out)) out += ".";
+  return cleanText(out, 90);
+}
+
+/**
+ * Brochure hero should read as business context in about two lines — not a 2–3 word hook.
+ */
+function buildBrochureHeroHeadline(copy, ctx, description) {
+  const category = cleanText(ctx?.category, 60) || "Local care";
+  const place = placeFromAddress(ctx?.address);
+  const synthesized = place
+    ? cleanText(`${category} in ${place} for families who need steady, local support.`, 90)
+    : cleanText(`${category} with clear support for the people who count on you.`, 90);
+
+  const candidates = [
+    softenHeroPitch(copy?.lede, ctx),
+    softenHeroPitch(copy?.aboutBody, ctx),
+    softenHeroPitch(description, ctx),
+    softenHeroPitch(copy?.contactLead, ctx),
+    softenHeroPitch(copy?.headline, ctx),
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    // Prefer a full two-line pitch; skip short/generic leftovers like "A … provider in City."
+    if (isThinHeroHeadline(candidate) || candidate.length < 55 || /\bprovider\b/i.test(candidate)) {
+      continue;
+    }
+    return candidate;
+  }
+  return synthesized;
+}
+
 function mapsEmbedUrl(address, mapsUrl) {
   const street = cleanText(address, 300);
   // Prefer street address; never encode a full Maps URL as q when address exists.
@@ -45,9 +118,23 @@ function mapsEmbedUrl(address, mapsUrl) {
 function pickAbsolute(...candidates) {
   for (const c of candidates) {
     const u = cleanText(c, 900);
-    if (/^https?:\/\//i.test(u)) return u;
+    if (!/^https?:\/\//i.test(u)) continue;
+    if (isDeadMediaUrl(u)) continue;
+    return u;
   }
   return "";
+}
+
+function uniqueAbsoluteImages(...groups) {
+  const out = [];
+  for (const group of groups) {
+    const list = Array.isArray(group) ? group : [group];
+    for (const raw of list) {
+      const url = pickAbsolute(raw);
+      if (url && !out.includes(url)) out.push(url);
+    }
+  }
+  return out;
 }
 
 function normalizeHoursRows(hours) {
@@ -85,13 +172,31 @@ function buildSiteData(ctx, copy, stockMedia, enrichment) {
   const tel = phoneTel(phone);
 
   const images = stockMedia?.images || {};
+  const pool = uniqueAbsoluteImages(
+    enrichment?.photos,
+    ctx?.imageUrl,
+    images._all,
+    images.hero,
+    images.about,
+    images.service1,
+    images.service2,
+    images.service3,
+    images.gallery1,
+    images.gallery2,
+    images.gallery3,
+    images.gallery4,
+    images.portrait,
+    images.detail1,
+    images.detail2
+  );
+  const pickFromPool = (...preferred) => pickAbsolute(...preferred, ...pool);
   const businessPhoto = pickAbsolute(...(enrichment?.photos || []), ctx?.imageUrl);
-  const heroImage = businessPhoto || pickAbsolute(images.hero, images.about);
+  const heroImage = businessPhoto || pickFromPool(images.hero, images.about);
 
   const serviceImages = [
-    pickAbsolute(images.service1, images.detail1, businessPhoto, heroImage),
-    pickAbsolute(images.service2, images.detail2, images.about, heroImage),
-    pickAbsolute(images.service3, images.gallery1, images.portrait, heroImage),
+    pickFromPool(images.service1, images.detail1, businessPhoto, heroImage),
+    pickFromPool(images.service2, images.detail2, images.about, heroImage),
+    pickFromPool(images.service3, images.gallery1, images.portrait, heroImage),
   ];
 
   const servicesIn = Array.isArray(copy?.services) ? copy.services : [];
@@ -114,15 +219,24 @@ function buildSiteData(ctx, copy, stockMedia, enrichment) {
     };
   });
 
-  const gallerySources = [
-    pickAbsolute(images.gallery1, businessPhoto, heroImage),
+  // Prefer distinct working CDN photos — never leave empty/relative/dead gallery slots.
+  const galleryPreferred = [
+    pickFromPool(images.gallery1, businessPhoto, heroImage),
     serviceImages[0],
     serviceImages[1],
-    pickAbsolute(images.gallery2, images.about, serviceImages[2]),
-    pickAbsolute(images.gallery3, images.portrait, serviceImages[0]),
-  ].filter(Boolean);
+    pickFromPool(images.gallery2, images.about, serviceImages[2]),
+    pickFromPool(images.gallery3, images.gallery4, images.portrait, serviceImages[0]),
+  ];
+  const gallerySources = [];
+  for (const src of galleryPreferred) {
+    if (src && !gallerySources.includes(src)) gallerySources.push(src);
+  }
+  for (const src of pool) {
+    if (gallerySources.length >= 5) break;
+    if (src && !gallerySources.includes(src)) gallerySources.push(src);
+  }
 
-  const gallery = gallerySources.map((src, i) => ({
+  const gallery = gallerySources.slice(0, 5).map((src, i) => ({
     src,
     alt: i === 0 ? `${name} highlight` : `${name} detail`,
     wide: i === 0,
@@ -178,10 +292,10 @@ function buildSiteData(ctx, copy, stockMedia, enrichment) {
   const accent = cleanText(palette.accent, 20) || "#0a0a0a";
   const ink = cleanText(palette.ink, 20) || "#0a0a0a";
 
-  const headline =
-    cleanText(copy?.headline, 80) || "Your neighborhood business, ready for customers.";
+  const headline = buildBrochureHeroHeadline(copy, ctx, description);
   const ctaLabel = cleanText(copy?.primaryCta, 40) || "Contact us";
-  const ctaHref = tel ? `tel:${tel.length === 10 ? "+1" + tel : tel}` : "#visit";
+  // Prefer a real call link; otherwise send people to the contact form section.
+  const ctaHref = tel ? `tel:${tel.length === 10 ? "+1" + tel : tel}` : "#contact";
   const servicesSubtitle =
     cleanText(copy?.servicesLead || copy?.servicesSubtitle, 160) ||
     "Pick what you need, or just call — we are ready to help.";
@@ -313,6 +427,60 @@ function replaceFieldText(html, field, value) {
 }
 
 /**
+ * Privacy/terms in moonrise-template still ship demo "Puget" copy.
+ * Rewrite that identity to the filled business so legal pages match the site.
+ */
+function personalizeLegalHtml(html, siteData) {
+  let out = String(html || "");
+  if (!/Puget|pugetbarbershop\.com|81 Pike St|hello@this website/i.test(out)) return out;
+
+  const name = cleanText(siteData?.brand?.legalName || siteData?.brand?.name, 80) || "This business";
+  const short =
+    cleanText(siteData?.brand?.shortName || siteData?.brand?.logoText, 40) || shortBrand(name);
+  const phone = cleanText(siteData?.contact?.phone, 40);
+  const tel = cleanText(siteData?.contact?.phoneTel, 40) || phoneTel(phone);
+  const email = cleanText(siteData?.contact?.email, 120);
+  const address = cleanText(siteData?.contact?.address, 200);
+  const phoneHref = tel ? `tel:+${tel.replace(/^\+/, "")}` : "#contact";
+  const emailHref = email ? `mailto:${email}` : "#contact";
+  const phoneLabel = phone || "Contact us";
+  const emailLabel = email || "Contact us";
+  const where = address || "our location listed on the home page";
+
+  out = out.replace(
+    /href=["']mailto:hello@pugetbarbershop\.com["'][^>]*>hello@pugetbarbershop\.com<\/a>/gi,
+    `href="${escapeAttr(emailHref)}">${escapeHtml(emailLabel)}</a>`
+  );
+  out = out.replace(
+    /href=["']tel:\+12063600078["'][^>]*>\(206\)\s*360-0078<\/a>/gi,
+    `href="${escapeAttr(phoneHref)}">${escapeHtml(phoneLabel)}</a>`
+  );
+  out = out.replace(/hello@pugetbarbershop\.com/gi, escapeHtml(emailLabel));
+  out = out.replace(/\(206\)\s*360-0078/g, escapeHtml(phoneLabel));
+  out = out.replace(/Puget Barbershop Co\./g, escapeHtml(name));
+  out = out.replace(/Puget Barbershop/g, escapeHtml(name));
+  out = out.replace(/\bPuget\b/g, escapeHtml(short));
+  out = out.replace(/https?:\/\/(?:www\.)?pugetbarbershop\.com/gi, "./");
+  // Only rewrite leftover bare domains outside email-like tokens.
+  out = out.replace(/(?<!@)pugetbarbershop\.com/gi, "this website");
+  out = out.replace(/81 Pike St,\s*Seattle,\s*WA\s*98101/gi, escapeHtml(where));
+  out = out.replace(
+    /href=["']mailto:hello@this website["'][^>]*>hello@this website<\/a>/gi,
+    `href="${escapeAttr(emailHref)}">${escapeHtml(emailLabel)}</a>`
+  );
+  out = out.replace(/hello@this website/gi, escapeHtml(emailLabel));
+  out = out.replace(
+    /<title>\s*Privacy Policy\s*[—-]\s*[^<]*<\/title>/i,
+    `<title>Privacy Policy — ${escapeHtml(name)}</title>`
+  );
+  out = out.replace(
+    /<title>\s*Terms of Service\s*[—-]\s*[^<]*<\/title>/i,
+    `<title>Terms of Service — ${escapeHtml(name)}</title>`
+  );
+  return out;
+}
+
+/**
  * Replace the inner HTML of the first element that has attrName="attrValue".
  * Depth-walks to the matching close tag so nested </svg>, </figure>, </span>, etc.
  * cannot truncate the host (unlike a non-greedy regex to the first </...>).
@@ -408,6 +576,7 @@ function buildFooterServicesHtml(services) {
 
 function buildGalleryHtml(gallery) {
   return (gallery || [])
+    .filter((item) => item && /^https?:\/\//i.test(String(item.src || "")) && !isDeadMediaUrl(item.src))
     .map((item, i) => {
       const wide = item.wide || i === 0;
       const w = wide ? 1000 : 600;
@@ -501,10 +670,14 @@ function applySiteDataToHtml(html, siteData) {
   const mapsUrl = cleanText(siteData?.contact?.mapsUrl, 500);
   const embed =
     cleanText(siteData?.contact?.mapsEmbedUrl, 900) || mapsEmbedUrl(address, mapsUrl);
-  const phoneHref = tel ? `tel:+${tel.replace(/^\+/, "")}` : "#visit";
+  const phoneHref = tel ? `tel:+${tel.replace(/^\+/, "")}` : "#contact";
   const emailHref = email ? `mailto:${email}` : "#";
   const mapsHref = mapsUrl || "#visit";
-  const ctaHref = cleanText(siteData?.hero?.ctaHref, 120) || phoneHref;
+  let ctaHref = cleanText(siteData?.hero?.ctaHref, 120) || phoneHref;
+  // Template ships bare href="tel:" for Contact us — never leave that dead.
+  if (!ctaHref || /^tel:$/i.test(ctaHref) || /^tel:\s*$/i.test(ctaHref)) {
+    ctaHref = phoneHref;
+  }
 
   if (title) {
     out = out.replace(/<title>[^<]*<\/title>/i, `<title>${escapeHtml(title)}</title>`);
@@ -589,6 +762,16 @@ function applySiteDataToHtml(html, siteData) {
   out = replaceFieldText(out, "brand.legalName", siteData?.brand?.legalName || name);
   out = replaceFieldText(out, "hero.headline", siteData?.hero?.headline || "");
   out = replaceFieldText(out, "hero.ctaLabel", siteData?.hero?.ctaLabel || "Contact us");
+  // Brochure template caps .hero-body at 18ch (2–3 words). Widen so a 1–2 line pitch can read.
+  if (!/id=["']moonrise-hero-copy["']/i.test(out)) {
+    const heroStyle =
+      `<style id="moonrise-hero-copy">` +
+      `.hero-copy{max-width:36rem}` +
+      `.hero-body{max-width:min(34rem,36ch);font-size:clamp(1.4rem,3.2vw,1.95rem);line-height:1.28;margin-bottom:1.5rem;text-wrap:balance}` +
+      `</style>`;
+    if (/<\/head>/i.test(out)) out = out.replace(/<\/head>/i, `${heroStyle}</head>`);
+    else out = heroStyle + out;
+  }
   out = replaceFieldText(out, "contact.phone", phone);
   out = replaceFieldText(out, "contact.email", email);
   out = replaceFieldText(out, "contact.address", address);
@@ -619,12 +802,12 @@ function applySiteDataToHtml(html, siteData) {
     `$1${escapeAttr(mapsHref)}$2`
   );
 
-  // Generic tel/mailto CTAs in template
-  if (tel) {
-    out = out.replace(/href=["']tel:[^"']*["']/gi, `href="${escapeAttr(phoneHref)}"`);
-  }
+  // Always rewrite tel: CTAs. Empty href="tel:" (template default) is a dead control.
+  out = out.replace(/href=["']tel:[^"']*["']/gi, `href="${escapeAttr(phoneHref)}"`);
   if (email) {
     out = out.replace(/href=["']mailto:[^"']*["']/gi, `href="${escapeAttr(emailHref)}"`);
+  } else {
+    out = out.replace(/href=["']mailto:["']/gi, `href="#contact"`);
   }
 
   const services = siteData?.services || [];
@@ -816,8 +999,12 @@ function fillTemplateFiles(templateFiles, ctx, copy, stockMedia, enrichment) {
 
   for (const page of ["index.html", "privacy.html", "terms.html", "404.html"]) {
     if (!files[page]) continue;
+    let content = applySiteDataToHtml(fileEntryContent(files[page]), siteData);
+    if (page === "privacy.html" || page === "terms.html" || page === "404.html") {
+      content = personalizeLegalHtml(content, siteData);
+    }
     files[page] = {
-      content: applySiteDataToHtml(fileEntryContent(files[page]), siteData),
+      content,
       encoding: "utf8",
       binary: false,
     };
@@ -879,6 +1066,7 @@ module.exports = {
   inlineLocalCssOnly,
   patchHtmlDocument,
   applySiteDataToHtml,
+  personalizeLegalHtml,
   scrubBrokenRelativeHeroSrcset,
   mapsEmbedUrl,
   normalizeHoursRows,

@@ -3105,7 +3105,8 @@
     window.MsLfSlide?.prime(resultsEl);
     refreshGenerateSlideLockState();
     if (MAP_UI) {
-      syncMapMarkers(shown);
+      // Enrichment / progressive refreshes must never re-fit the camera under a user pan.
+      syncMapMarkers(shown, { fit: mapUserNavigated ? false : undefined });
       setSearchPillMode("idle");
     }
 
@@ -3221,9 +3222,11 @@
       Number.isFinite(Number(opts.requestToken)) && Number(opts.requestToken) > 0
         ? Number(opts.requestToken)
         : areaRequestToken;
-    mapUserNavigated = false;
     mapScanFrameId += 1;
     mapScanFramedId = 0;
+    // Keep the camera if the user already panned during locate; otherwise allow one auto-frame.
+    if (mapUserNavigated) mapScanFramedId = mapScanFrameId;
+    else mapUserNavigated = false;
 
     setFindBusy(true, "near");
     if (!opts.fromAreaToggle) showLoadingCards();
@@ -3412,9 +3415,7 @@
         rankLeadsForView(leads, { trustScrapeRadius: scrapedFresh }),
         query
       );
-      if (MAP_UI && leads.length && !mapUserNavigated && mapScanFramedId !== mapScanFrameId) {
-        flyToUserLocation(userCoords);
-      }
+      // Camera was framed at scan start (or the user already panned). Do not re-ease here.
     } finally {
       setFindBusy(false);
     }
@@ -3439,9 +3440,10 @@
       await findNearbyLeads(options);
       return;
     }
-    mapUserNavigated = false;
     mapScanFrameId += 1;
     mapScanFramedId = 0;
+    if (mapUserNavigated) mapScanFramedId = mapScanFrameId;
+    else mapUserNavigated = false;
 
     const opts = options && typeof options === "object" ? options : {};
     const normalized = normalizeSearchInputs(typeInput?.value || "", locationInput?.value || "");
@@ -4178,10 +4180,19 @@
         /* ignore */
       }
       const noteUserNav = (ev) => {
-        if (ev && ev.originalEvent) mapUserNavigated = true;
+        if (!(ev && ev.originalEvent)) return;
+        // Kill any in-flight easeTo/fitBounds so the user's pan is not rubber-banded.
+        try {
+          lfMap.stop?.();
+        } catch (_) {
+          /* ignore */
+        }
+        mapUserNavigated = true;
       };
       lfMap.on("dragstart", noteUserNav);
       lfMap.on("zoomstart", noteUserNav);
+      lfMap.on("rotatestart", noteUserNav);
+      lfMap.on("pitchstart", noteUserNav);
       if (window.innerWidth > 900) {
         lfMap.addControl(
           new maplibregl.NavigationControl({ showCompass: false, visualizePitch: false }),
@@ -4357,6 +4368,12 @@
   function flyToUserLocation(coords) {
     if (!lfMap || !coords || typeof maplibregl === "undefined") return;
     if (mapUserNavigated) return;
+    // Already framed this scan, or the user is mid-pan — do not steal the camera.
+    if (mapScanFrameId > 0 && mapScanFramedId === mapScanFrameId) return;
+    if (typeof lfMap.dragPan?.isActive === "function" && lfMap.dragPan.isActive()) {
+      mapUserNavigated = true;
+      return;
+    }
     const lng = Number(coords.lng);
     const lat = Number(coords.lat);
     if (!Number.isFinite(lng) || !Number.isFinite(lat)) return;
@@ -4397,8 +4414,8 @@
       setStatus("Getting your location...");
       revealResults();
     }
-    const ok = await enableInMyArea({ autoSearch: true });
-    if (ok && userCoords) flyToUserLocation(userCoords);
+    // findNearbyLeads already centers once; a trailing fly here fights the first user pan.
+    await enableInMyArea({ autoSearch: true });
   }
 
   async function resolveStateLabelForScan() {

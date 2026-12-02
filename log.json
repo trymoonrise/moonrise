@@ -3,6 +3,37 @@
   "product": "Moonrise",
   "updates": [
     {
+      "version": "3.3.3",
+      "date": "2026-12-01",
+      "title": "Brochure contact, hero pitch, and solid site media",
+      "sections": [
+        {
+          "heading": "Worker",
+          "added": [
+            "Injected Get in touch forms use brochure panel styling and the site primary CTA instead of a bolted-on blue form.",
+            "Brochure hero copy is a short two-line business pitch so visitors know what the place is.",
+            "Privacy and terms pages replace leftover demo shop copy with the filled business."
+          ],
+          "fixes": [
+            "Dead stock image URLs are blocked so gallery and service photos stay working absolute CDN links.",
+            "Empty tel: Contact us links fall back to the contact section when a phone number is missing.",
+            "Republish refreshes Moonrise contact blocks and heals broken gallery media already stored on a site."
+          ]
+        },
+        {
+          "heading": "Studio",
+          "added": [
+            "Generate status words stay hidden so the editor only shows the progress bar and percent."
+          ],
+          "fixes": [
+            "Editor preview inlines template CSS and JS as data URLs so brochure pages render when the iframe blocks parent blob CSS.",
+            "Leads map stops rubber-banding after you pan or zoom.",
+            "Reviews and photos stay tied to the same Maps place instead of another business with the same trade name."
+          ]
+        }
+      ]
+    },
+    {
       "version": "3.3.2",
       "date": "2026-12-01",
       "title": "Template fill keeps brochure HTML intact",

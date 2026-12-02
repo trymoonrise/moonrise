@@ -2413,22 +2413,59 @@
     return filled;
   }
 
-  function mapLeadRowToDetails(data, mapsUrl) {
+  function placeIdFromMapsUrl(mapsUrl) {
+    const raw = String(mapsUrl || "");
+    const m =
+      raw.match(/!1s(0x[0-9a-f]+:0x[0-9a-f]+)/i) ||
+      raw.match(/!19s(ChIJ[\w-]+)/) ||
+      raw.match(/place_id[=:](ChIJ[\w-]+)/i) ||
+      raw.match(/[?&]query_place_id=(ChIJ[\w-]+)/i) ||
+      raw.match(/\/g\/([\w]+)/);
+    return m ? m[1] : "";
+  }
+
+  function sameMapsPlace(a, b) {
+    const left = String(a || "").trim();
+    const right = String(b || "").trim();
+    if (!left || !right) return false;
+    if (left === right) return true;
+    const strip = (u) => u.split("#")[0].replace(/\/$/, "");
+    if (strip(left) === strip(right)) return true;
+    const idA = placeIdFromMapsUrl(left);
+    const idB = placeIdFromMapsUrl(right);
+    return !!(idA && idB && idA === idB);
+  }
+
+  function mapLeadRowToDetails(data, mapsUrl, opts) {
     if (!data?.business_name) return null;
-    return {
+    const options = opts && typeof opts === "object" ? opts : {};
+    const callerMaps = String(mapsUrl || "").trim();
+    const leadMaps = String(data.maps_url || "").trim();
+    const samePlace = !callerMaps || !leadMaps || sameMapsPlace(callerMaps, leadMaps);
+    const base = {
       businessName: String(data.business_name || "").trim(),
       phone: String(data.phone || "").trim(),
       address: String(data.address || data.city_state_zip || "").trim(),
       category: String(data.category || "").trim(),
-      mapsUrl: String(data.maps_url || mapsUrl).trim(),
+      mapsUrl: callerMaps || leadMaps,
       website: String(data.website_url || "").trim(),
       hours: String(data.hours || data.full_hours || "").trim(),
-      description: String(data.review_quote || "").trim(),
-      reviewQuote: String(data.review_quote || "").trim(),
-      imageUrl: String(data.image_url || "").trim(),
-      rating: data.rating != null ? data.rating : "",
-      reviewCount: data.review_count != null ? data.review_count : "",
+      description: "",
+      reviewQuote: "",
+      imageUrl: "",
+      rating: "",
+      reviewCount: "",
     };
+    if (samePlace) {
+      base.description = String(data.review_quote || "").trim();
+      base.reviewQuote = String(data.review_quote || "").trim();
+      base.imageUrl = String(data.image_url || "").trim();
+      base.rating = data.rating != null ? data.rating : "";
+      base.reviewCount = data.review_count != null ? data.review_count : "";
+    } else if (options.nameOnly) {
+      base.website = "";
+    }
+    return base;
   }
 
   async function lookupLeadDetailsClient(mapsUrl, businessName) {
@@ -2445,7 +2482,7 @@
           .eq("maps_url", u)
           .limit(1)
           .maybeSingle();
-        const mapped = mapLeadRowToDetails(data, mapsUrl);
+        const mapped = mapLeadRowToDetails(data, mapsUrl, { nameOnly: false });
         if (mapped) return mapped;
       }
       const name = String(businessName || nameFromMapsUrl(mapsUrl) || "").trim();
@@ -2456,7 +2493,7 @@
           .ilike("business_name", name)
           .limit(1)
           .maybeSingle();
-        const mapped = mapLeadRowToDetails(data, mapsUrl);
+        const mapped = mapLeadRowToDetails(data, mapsUrl, { nameOnly: true });
         if (mapped) return mapped;
       }
     } catch (_) {
@@ -3635,6 +3672,45 @@
     return String(entry.content || "");
   }
 
+  function siteFileEntry(files, path) {
+    if (!files || !path) return null;
+    const key = String(path || "").replace(/^\.\//, "");
+    return files[key] || files["./" + key] || null;
+  }
+
+  function mimeForSitePath(path) {
+    const p = String(path || "").toLowerCase();
+    if (p.endsWith(".woff2")) return "font/woff2";
+    if (p.endsWith(".woff")) return "font/woff";
+    if (p.endsWith(".ttf")) return "font/ttf";
+    if (p.endsWith(".otf")) return "font/otf";
+    if (p.endsWith(".png")) return "image/png";
+    if (p.endsWith(".jpg") || p.endsWith(".jpeg")) return "image/jpeg";
+    if (p.endsWith(".gif")) return "image/gif";
+    if (p.endsWith(".webp")) return "image/webp";
+    if (p.endsWith(".svg")) return "image/svg+xml";
+    if (p.endsWith(".ico")) return "image/x-icon";
+    if (p.endsWith(".css")) return "text/css";
+    if (p.endsWith(".js") || p.endsWith(".mjs")) return "text/javascript";
+    return "application/octet-stream";
+  }
+
+  function siteFileToDataUrl(path, entry) {
+    if (entry == null) return "";
+    const mime = mimeForSitePath(path);
+    if (typeof entry === "string") {
+      return "data:" + mime + ";charset=utf-8," + encodeURIComponent(entry);
+    }
+    if (entry.encoding === "base64" || entry.binary) {
+      const b64 = String(entry.content || "").replace(/\s+/g, "");
+      if (!b64) return "";
+      return "data:" + (entry.contentType || mime) + ";base64," + b64;
+    }
+    const text = String(entry.content || "");
+    if (!text) return "";
+    return "data:" + mime + ";charset=utf-8," + encodeURIComponent(text);
+  }
+
   function resolveSiteRelativePath(fromPath, rel) {
     const baseDir = String(fromPath || "")
       .replace(/\\/g, "/")
@@ -3650,9 +3726,23 @@
     return out.join("/");
   }
 
+  function rewriteCssUrlsForPreview(cssText, cssPath, files) {
+    return String(cssText || "").replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (full, _q, raw) => {
+      const href = String(raw || "").trim();
+      if (!href || /^https?:|^data:|^blob:|^#|^\/\//i.test(href)) return full;
+      const clean = href.split("?")[0].split("#")[0];
+      const resolved = resolveSiteRelativePath(cssPath, clean);
+      const entry = siteFileEntry(files, resolved);
+      if (!entry) return full;
+      const dataUrl = siteFileToDataUrl(resolved, entry);
+      if (!dataUrl) return full;
+      return 'url("' + dataUrl.replace(/"/g, "%22") + '")';
+    });
+  }
+
   /**
-   * Map relative css/js to blob URLs + importmap so template-fill modules boot in srcdoc.
-   * Relative JS imports are rewritten to /@ms/<path> keys the import map remaps.
+   * Preview iframe is sandboxed WITHOUT allow-same-origin, so parent blob: URLs cannot load.
+   * Inline CSS (with data: fonts/images) and map JS modules to data: URLs instead.
    */
   function rewriteTemplateFillPreviewAssets(html) {
     const ctx =
@@ -3665,50 +3755,50 @@
     const textFiles = {};
     for (const [path, entry] of Object.entries(files)) {
       const key = String(path || "").replace(/^\.\//, "");
-      if (!/\.(css|js)$/i.test(key)) continue;
+      if (!/\.(css|js|mjs)$/i.test(key)) continue;
       const text = siteFileText(entry);
       if (text) textFiles[key] = text;
     }
     if (!Object.keys(textFiles).length) return html;
 
-    const blobByPath = {};
+    const cssByPath = {};
     const importMap = {};
 
     for (const [path, text] of Object.entries(textFiles)) {
-      let body = text;
-      if (/\.js$/i.test(path)) {
-        body = text.replace(
-          /(from\s+|import\s*\(\s*|export\s+[^'";]*?\s+from\s+|import\s+)(["'])(\.[^"']+)\2/g,
-          (full, lead, quote, rel) => {
-            const resolved = resolveSiteRelativePath(path, rel);
-            if (!textFiles[resolved]) return full;
-            return `${lead}${quote}/@ms/${resolved}${quote}`;
-          }
-        );
+      if (/\.css$/i.test(path)) {
+        cssByPath[path] = rewriteCssUrlsForPreview(text, path, files);
+        continue;
       }
-      const type = /\.css$/i.test(path) ? "text/css" : "text/javascript";
-      const url = URL.createObjectURL(new Blob([body], { type }));
-      blobByPath[path] = url;
-      editState.previewAssetUrls.push(url);
-      if (/\.js$/i.test(path)) {
-        importMap[`/@ms/${path}`] = url;
-      }
+      let body = text.replace(
+        /(from\s+|import\s*\(\s*|export\s+[^'";]*?\s+from\s+|import\s+)(["'])(\.[^"']+)\2/g,
+        (full, lead, quote, rel) => {
+          const resolved = resolveSiteRelativePath(path, rel);
+          if (!textFiles[resolved]) return full;
+          return `${lead}${quote}/@ms/${resolved}${quote}`;
+        }
+      );
+      // data: URLs work in opaque sandboxed iframes; parent blob: URLs do not.
+      importMap[`/@ms/${path}`] =
+        "data:text/javascript;charset=utf-8," + encodeURIComponent(body);
     }
 
     let out = String(html || "");
-    const mapJson = JSON.stringify({ imports: importMap });
-    const mapTag = `<script type="importmap">${mapJson}</script>`;
-    if (/<\/head>/i.test(out)) out = out.replace(/<\/head>/i, mapTag + "\n</head>");
-    else out = mapTag + out;
+    if (Object.keys(importMap).length) {
+      const mapJson = JSON.stringify({ imports: importMap });
+      const mapTag = `<script type="importmap">${mapJson}</script>`;
+      if (/<\/head>/i.test(out)) out = out.replace(/<\/head>/i, mapTag + "\n</head>");
+      else out = mapTag + out;
+    }
 
     out = out.replace(
-      /(<link\b[^>]*rel=["']stylesheet["'][^>]*href=["'])([^"']+)(["'][^>]*>)/gi,
-      (full, pre, href, post) => {
+      /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["']([^"']+)["'][^>]*>/gi,
+      (full, href) => {
         const path = String(href || "").replace(/^\.\//, "").split("?")[0];
         if (!path || /^https?:|^data:|^blob:/i.test(path)) return full;
-        const blob = blobByPath[path];
-        if (!blob) return full;
-        return `${pre}${blob}${post}`;
+        const css = cssByPath[path];
+        if (!css) return full;
+        const safePath = path.replace(/"/g, "");
+        return `<style data-ms-preview-css="${safePath}">\n${css}\n</style>`;
       }
     );
     out = out.replace(
@@ -3716,13 +3806,10 @@
       (full, pre, src, post) => {
         const path = String(src || "").replace(/^\.\//, "").split("?")[0];
         if (!path || /^https?:|^data:|^blob:/i.test(path)) return full;
-        // Prefer import-map key so nested relative imports resolve consistently.
-        if (blobByPath[path] && importMap[`/@ms/${path}`]) {
+        if (importMap[`/@ms/${path}`]) {
           return `${pre}/@ms/${path}${post}`;
         }
-        const blob = blobByPath[path];
-        if (!blob) return full;
-        return `${pre}${blob}${post}`;
+        return full;
       }
     );
     return out;
@@ -11463,6 +11550,18 @@
     }
   }
 
+  function patchMapsHrefInHtml(html, mapsUrl) {
+    const href = String(mapsUrl || "").trim() || "#visit";
+    const safe = href
+      .replace(/&/g, "&amp;")
+      .replace(/"/g, "&quot;")
+      .replace(/</g, "&lt;");
+    return String(html || "").replace(
+      /(<a\b[^>]*data-ms-field=["']contact\.mapsHref["'][^>]*href=["'])[^"']*(["'])/gi,
+      `$1${safe}$2`
+    );
+  }
+
   async function saveContactFromSettings() {
     setSiteSettingsError("");
     setSiteSettingsStatus("");
@@ -11478,6 +11577,8 @@
     setBusinessValue("category", category);
     setBusinessValue("address", address);
     setBusinessValue("mapsUrl", maps);
+    // Keep resolved link details on the same Maps place the user saved.
+    if (maps) state.linkBusiness.mapsUrl = maps;
     const name = businessValue("businessName") || "Untitled business";
     const ctx = {
       ...(state.project?.business_context || {}),
@@ -11487,13 +11588,62 @@
       address,
       mapsUrl: maps,
     };
+
+    const siteDataMutator = (data) => {
+      if (!data || typeof data !== "object") return;
+      data.contact = data.contact && typeof data.contact === "object" ? data.contact : {};
+      data.contact.phone = phone;
+      data.contact.address = address;
+      data.contact.mapsUrl = maps;
+      data.reviews = data.reviews && typeof data.reviews === "object" ? data.reviews : {};
+      data.reviews.mapsUrl = maps;
+      data.reviews.mapsCtaLabel = maps ? "Open on Google Maps" : "Get directions";
+      if (category) data.brand = { ...(data.brand || {}), category };
+    };
+
+    let nextHtml = String(state.html || "");
+    if (nextHtml.trim()) {
+      nextHtml = rewriteSiteDataInHtml(nextHtml, siteDataMutator);
+      nextHtml = patchMapsHrefInHtml(nextHtml, maps);
+      state.html = nextHtml;
+    }
+    if (ctx.siteFiles && typeof ctx.siteFiles === "object") {
+      ctx.siteFiles = { ...ctx.siteFiles };
+      patchSiteFilesSiteData(ctx.siteFiles, siteDataMutator);
+      if (ctx.siteFiles["index.html"] != null && nextHtml.trim()) {
+        if (typeof ctx.siteFiles["index.html"] === "string") {
+          ctx.siteFiles["index.html"] = nextHtml;
+        } else {
+          ctx.siteFiles["index.html"] = {
+            ...ctx.siteFiles["index.html"],
+            content: nextHtml,
+            encoding: "utf8",
+          };
+        }
+      }
+    }
+
     if (!state.projectId) {
+      state.project = { ...(state.project || {}), business_context: ctx, html: state.html };
       setSiteSettingsStatus("Contact saved locally.");
+      try {
+        writePreviewDocument(state.html || "");
+      } catch (_) {
+        /* preview optional */
+      }
       return;
     }
     try {
-      await persistProjectPatch({ business_context: ctx });
+      const patch = { business_context: ctx };
+      if (nextHtml.trim()) patch.html = nextHtml;
+      await persistProjectPatch(patch, { reload: false });
+      state.project = { ...(state.project || {}), business_context: ctx, html: state.html };
       syncSiteSettingsUi();
+      try {
+        writePreviewDocument(state.html || "");
+      } catch (_) {
+        /* preview optional */
+      }
       setSiteSettingsStatus("Contact saved.");
     } catch (e) {
       setSiteSettingsError(e.message || "Could not save contact");

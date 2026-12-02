@@ -29,35 +29,56 @@ const SLOT_KEYS = [
   "detail2",
 ];
 
+/** Known CDN ids/URLs that 404 — never ship these into generated sites. */
+const DEAD_MEDIA_MARKERS = [
+  "photo-1584820927498-cfe50432d146",
+  "photo-1576091160550-2173dba07efd",
+  "photo-1551076805-e1869033fa41",
+  "photo-1506126613408-eca07a6958b0",
+  "pexels-photo-40568",
+  "/photos/40568/",
+];
+
+function isDeadMediaUrl(raw) {
+  const url = String(raw || "").trim();
+  if (!url) return true;
+  if (!/^https?:\/\//i.test(url)) return true;
+  const lower = url.toLowerCase();
+  return DEAD_MEDIA_MARKERS.some((marker) => lower.includes(String(marker).toLowerCase()));
+}
+
 function resolveImageUrl(entry) {
   if (!entry) return "";
+  let url = "";
   if (typeof entry === "string") {
-    if (/^https?:\/\//i.test(entry)) return entry;
-    if (entry.startsWith("pexels-")) {
+    if (/^https?:\/\//i.test(entry)) url = entry;
+    else if (entry.startsWith("pexels-")) {
       const id = entry.replace(/^pexels-/, "");
-      return `https://images.pexels.com/photos/${id}/pexels-photo-${id}.jpeg?auto=compress&cs=tinysrgb&w=1600`;
-    }
-    if (entry.startsWith("photo-")) return U(entry);
-    return entry;
+      url = `https://images.pexels.com/photos/${id}/pexels-photo-${id}.jpeg?auto=compress&cs=tinysrgb&w=1600`;
+    } else if (entry.startsWith("photo-")) url = U(entry);
+    else url = entry;
+  } else {
+    url = entry.url || "";
   }
-  return entry.url || "";
+  if (!url || isDeadMediaUrl(url)) return "";
+  if (!/^https?:\/\//i.test(url)) return "";
+  return url;
 }
 
 function buildPackImages(pack) {
   const urls = [];
-  const fromIds = Array.isArray(pack.images) ? pack.images : [];
-  for (const id of fromIds) {
-    const url = resolveImageUrl(id);
-    if (url) urls.push(url);
-  }
-  const gallery = Array.isArray(pack.galleryUrls) ? pack.galleryUrls : [];
-  for (const url of gallery) {
+  const push = (raw) => {
+    const url = resolveImageUrl(raw);
     if (url && !urls.includes(url)) urls.push(url);
-  }
-  const fallback = (library.ALL_IMAGE_URLS || []).slice(0, 16);
+  };
+  const fromIds = Array.isArray(pack.images) ? pack.images : [];
+  for (const id of fromIds) push(id);
+  const gallery = Array.isArray(pack.galleryUrls) ? pack.galleryUrls : [];
+  for (const url of gallery) push(url);
+  const fallback = (library.ALL_IMAGE_URLS || []).slice(0, 24);
   for (const url of fallback) {
     if (urls.length >= SLOT_KEYS.length) break;
-    if (url && !urls.includes(url)) urls.push(url);
+    push(url);
   }
   const images = {};
   SLOT_KEYS.forEach((slot, i) => {
@@ -346,7 +367,8 @@ function isBrokenImageRef(raw, allowed) {
   if (!url || /^(?:#|about:blank|undefined|null|none|javascript:)/i.test(url)) return true;
   if (/^data:image\//i.test(url)) return false;
   if (DEAD_IMAGE_HOST.test(url)) return true;
-  if (!/^https?:\/\//i.test(url)) return looksLikeRaster(url) || /stock\/media/i.test(url);
+  if (isDeadMediaUrl(url)) return true;
+  if (!/^https?:\/\//i.test(url)) return looksLikeRaster(url) || /stock\/media/i.test(url) || /^assets\//i.test(url);
   if (!allowed || !allowed.size) return false;
   if (!looksLikeRaster(url) && !/images\.unsplash\.com|images\.pexels\.com/i.test(url)) return false;
   return !allowed.has(assetKey(url));
@@ -448,8 +470,10 @@ module.exports = {
   formatStockMediaForPrompt,
   rewriteStockPathsInHtml,
   ensureStockMediaInHtml,
+  isDeadMediaUrl,
   catalogStats,
   PACKS,
   MATCHERS,
   VID,
+  DEAD_MEDIA_MARKERS,
 };
