@@ -38,7 +38,7 @@ async function main() {
   checks.push(["last-commit", last.status, last.body.trim().slice(0, 180)]);
 
   try {
-    const worker = await get("https://trymoonrise.com/api/health");
+    const worker = await get("https://trymoonrise.com/health");
     checks.push(["worker", worker.status, worker.body.trim().slice(0, 180)]);
   } catch (err) {
     checks.push(["worker", "ERR", String(err.message || err)]);

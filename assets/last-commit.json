@@ -1,6 +1,6 @@
 {
   "repo": "trymoonrise/moonrise",
-  "sha": "c7368d2875f78ca89a5d45233facaf52e2463c2d",
-  "committedAt": "2026-12-02T00:30:54-08:00",
-  "message": "Full redeploy busts studio cache; leadfinder restored"
+  "sha": "2f319d68ffc4dfaab050e3dc85da1db535fc8816",
+  "committedAt": "2026-12-02T00:32:46-08:00",
+  "message": "Keep Vercel root static deploy working"
 }

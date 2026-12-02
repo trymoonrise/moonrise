@@ -18,7 +18,7 @@ Versions use base-10 rollup: `MAJOR.MINOR.PATCH` where patch is 0–9 and minor 
 
 1. Raise the version. Add unlogged changes to the new `log.json` entry under `added` or `fixes` (headings from the brain-log rule), then run `npm run notes`.
 2. When Studio JS/CSS changed, bump the matching `?v=` cache-bust query on every HTML page that loads those files (especially `editor.html` / `builder.html`). Studio scripts are served with long immutable cache headers, so a stale `?v=` keeps the old bundle live in browsers.
-3. Before commit/deploy, run `node worker/scripts/sync-last-commit.js` so `assets/last-commit.json` matches HEAD.
+3. Before commit/deploy, run `node worker/scripts/sync-last-commit.js` so `assets/last-commit.json` matches HEAD. Do **not** set a Vercel `buildCommand` that expects a `public/` output — this repo is a root static site + `/api` worker; sync last-commit locally (and again right before `vercel --prod`) instead.
 4. Smoke-check public or studio surfaces when UI changed.
 5. Commit source, brain log, rendered release notes, and last-commit together from `D:\MasterVault\Moonrise`. Never commit `accesstokens.env`, `.env`, or secrets. Prefer `D:\MasterVault\Moonrise`. If git reports dubious ownership, pass `-c safe.directory=D:/MasterVault/Moonrise` on the command. Do not change git config.
 6. Commit message format: `{title}` only (example: `Private product license, docs search, and honest security.`). Do not put the version in the commit subject — version appears on the GitHub Release (`Moonrise v{version}` / tag `v{version}`). No `Ship` prefix. Title comes from the new `log.json` entry; keep the body concise and why-focused. Follow git safety rules.

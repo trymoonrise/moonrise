@@ -3,6 +3,19 @@
   "product": "Moonrise",
   "updates": [
     {
+      "version": "3.3.8",
+      "date": "2026-12-02",
+      "title": "Keep Vercel root static deploy working",
+      "sections": [
+        {
+          "heading": "Website",
+          "fixes": [
+            "Production deploy stays a root static site so Vercel does not look for a missing public output folder."
+          ]
+        }
+      ]
+    },
+    {
       "version": "3.3.7",
       "date": "2026-12-02",
       "title": "Full redeploy busts studio cache; leadfinder restored",
