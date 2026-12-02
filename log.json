@@ -3,6 +3,19 @@
   "product": "Moonrise",
   "updates": [
     {
+      "version": "3.2.8",
+      "date": "2026-12-02",
+      "title": "Publish works again for template-filled sites",
+      "sections": [
+        {
+          "heading": "Worker",
+          "fixes": [
+            "Publishing a template-filled site no longer fails on Vercel duplicate robots.txt, llms.txt, or sitemap.xml files."
+          ]
+        }
+      ]
+    },
+    {
       "version": "3.2.7",
       "date": "2026-12-01",
       "title": "Compact editor widget action buttons",

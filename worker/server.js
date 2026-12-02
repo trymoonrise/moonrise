@@ -7443,7 +7443,16 @@ function buildVercelPublishFiles(project, options = {}) {
     data: payload.data,
     encoding: payload.encoding || "base64",
   }));
-  return deployFiles.concat(discoverabilityDeployFiles(project, publishOpts));
+  // Discovery robots/llms/sitemap must win over template copies. Vercel rejects
+  // deployments with duplicated_file_path (template-fill sites hit this).
+  const byFile = new Map();
+  for (const entry of deployFiles) {
+    if (entry?.file) byFile.set(entry.file, entry);
+  }
+  for (const entry of discoverabilityDeployFiles(project, publishOpts)) {
+    if (entry?.file) byFile.set(entry.file, entry);
+  }
+  return [...byFile.values()];
 }
 
 async function deployProjectToVercel(supabase, project) {
